@@ -630,8 +630,8 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
               </div>
             </div>
             <div class="panel">
-              <h3 style="margin-top:0">Рейс на кілька днів</h3>
-              <div class="small">Вкажи, коли водій виїхав і коли повернувся. Проміжні дні автоматично позначаться “У рейсі”.</div>
+              <h3 style="margin-top:0">Рейси</h3>
+              <div class="small">Вкажи, коли водій виїхав і коли повернувся. Якщо в день повернення він одразу їде знову — натисни “Новий рейс”: попереднє повернення не зітреться.</div>
               <div class="trip-grid">
                 <label class="trip-field">
                   Дата виїзду
@@ -651,6 +651,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
                 </label>
               </div>
               <div class="toolbar" style="margin-top:12px">
+                <button type="button" class="blue" id="newDriverTripBtn">Новий рейс</button>
                 <button type="button" class="primary" id="saveDriverTripBtn">Зберегти рейс</button>
                 <button type="button" class="danger" id="deleteDriverTripBtn">Видалити цей рейс</button>
               </div>
@@ -840,6 +841,7 @@ let currentDriverMode = "";
 let selectedDriverRouteId = "";
 let driverFolder = "routes";
 let workHours = {};
+let editingDriverTripId = "";
 let driverPasswords = {};
 const unlockedDriverIds = new Set();
 let showArchivedRoutes = false;
@@ -1275,11 +1277,45 @@ function workHourRecord(dateKey, driverId){
   return record && typeof record === "object" ? record : {};
 }
 
+function tripEntriesForRecord(record){
+  const entries = [];
+  const trips = record?.trips && typeof record.trips === "object" ? record.trips : {};
+  Object.entries(trips).forEach(([tripId,value]) => {
+    if(!value || typeof value !== "object") return;
+    entries.push({...value,tripId:String(value.tripId || tripId)});
+  });
+  const legacyId = String(record?.tripId || "");
+  if(legacyId && !entries.some(item => item.tripId === legacyId)){
+    entries.push({
+      tripId:legacyId,
+      tripText:String(record?.tripText || ""),
+      tripStartDate:String(record?.tripStartDate || ""),
+      tripStartTime:String(record?.tripStartTime || ""),
+      tripEndDate:String(record?.tripEndDate || ""),
+      tripEndTime:String(record?.tripEndTime || ""),
+      tripUpdatedAt:Number(record?.tripUpdatedAt || 0)
+    });
+  }
+  return entries;
+}
+
+function tripEntrySortValue(entry){
+  const text = String(entry?.tripText || "");
+  const time = text.startsWith("Повернувся") ? entry?.tripEndTime : entry?.tripStartTime;
+  const validTime = /^\d{2}:\d{2}$/.test(time || "") ? time : "99:99";
+  const sameTimeOrder = text.startsWith("Повернувся") ? "0" : "1";
+  return `${validTime}-${sameTimeOrder}-${String(entry?.tripUpdatedAt || 0).padStart(16,"0")}`;
+}
+
+function sortedTripEntries(record){
+  return tripEntriesForRecord(record).sort((a,b) => tripEntrySortValue(a).localeCompare(tripEntrySortValue(b)));
+}
+
 function workHourAutoText(record){
   const start = String(record?.startTime || "").trim();
   const end = String(record?.endTime || "").trim();
   const note = String(record?.note || "").trim();
-  const tripText = String(record?.tripText || "").trim();
+  const tripText = sortedTripEntries(record).map(item => String(item.tripText || "").trim()).filter(Boolean).join("\n");
   let range = "";
   if(start && end) range = `${start}-${end}`;
   else if(start) range = `${start} -`;
@@ -1334,14 +1370,20 @@ function renderDriverHours(){
   document.getElementById("driverHoursEnd").value = String(record.endTime || "");
   document.getElementById("driverHoursNote").value = String(record.note || "");
   document.getElementById("driverHoursDuration").textContent = `Тривалість: ${workDurationText(record.startTime, record.endTime)}`;
-  document.getElementById("driverTripStartDate").value = String(record.tripStartDate || dateKey);
-  document.getElementById("driverTripStartTime").value = String(record.tripStartTime || "");
-  document.getElementById("driverTripEndDate").value = String(record.tripEndDate || dateKey);
-  document.getElementById("driverTripEndTime").value = String(record.tripEndTime || "");
-  ["driverHoursStart","driverHoursEnd","driverHoursNote","driverStartWorkBtn","driverEndWorkBtn","saveDriverHoursBtn","driverTripStartDate","driverTripStartTime","driverTripEndDate","driverTripEndTime","saveDriverTripBtn"].forEach(id => {
+  const trips = sortedTripEntries(record);
+  let selectedTrip = editingDriverTripId === "__new__" ? null : trips.find(item => item.tripId === editingDriverTripId);
+  if(!selectedTrip && editingDriverTripId !== "__new__" && trips.length){
+    selectedTrip = trips.at(-1);
+    editingDriverTripId = selectedTrip.tripId;
+  }
+  document.getElementById("driverTripStartDate").value = String(selectedTrip?.tripStartDate || dateKey);
+  document.getElementById("driverTripStartTime").value = String(selectedTrip?.tripStartTime || "");
+  document.getElementById("driverTripEndDate").value = String(selectedTrip?.tripEndDate || dateKey);
+  document.getElementById("driverTripEndTime").value = String(selectedTrip?.tripEndTime || "");
+  ["driverHoursStart","driverHoursEnd","driverHoursNote","driverStartWorkBtn","driverEndWorkBtn","saveDriverHoursBtn","newDriverTripBtn","driverTripStartDate","driverTripStartTime","driverTripEndDate","driverTripEndTime","saveDriverTripBtn"].forEach(id => {
     document.getElementById(id).disabled = !hasDriver;
   });
-  document.getElementById("deleteDriverTripBtn").disabled = !hasDriver || !record.tripId;
+  document.getElementById("deleteDriverTripBtn").disabled = !hasDriver || !selectedTrip?.tripId;
   renderDriverHoursHistory();
 }
 
@@ -1390,6 +1432,7 @@ function renderDriverHoursHistory(){
 }
 
 function editDriverHours(dateKey){
+  editingDriverTripId = "";
   document.getElementById("driverHoursDate").value = dateKey;
   renderDriverHours();
   document.getElementById("driverHoursCard").scrollIntoView({behavior:"smooth",block:"start"});
@@ -1468,6 +1511,39 @@ function tripFieldPayload(value){
   return payload;
 }
 
+function tripMapForRecord(record){
+  const map = {};
+  tripEntriesForRecord(record).forEach(entry => {
+    if(entry.tripId) map[entry.tripId] = {...entry};
+  });
+  return map;
+}
+
+function tripRecordPayload(tripMap){
+  const entries = Object.values(tripMap || {}).filter(Boolean).sort((a,b) => tripEntrySortValue(a).localeCompare(tripEntrySortValue(b)));
+  const primary = entries.at(-1) || null;
+  return {
+    trips:entries.length ? Object.fromEntries(entries.map(entry => [entry.tripId,entry])) : null,
+    ...tripFieldPayload(primary)
+  };
+}
+
+function startNewDriverTrip(){
+  if(currentDriverMode === "") return showDriverTripStatus("Спочатку вибери водія","warn");
+  editingDriverTripId = "__new__";
+  const dateKey = document.getElementById("driverHoursDate").value || localDateKey();
+  document.getElementById("driverTripStartDate").value = dateKey;
+  document.getElementById("driverTripStartTime").value = "";
+  document.getElementById("driverTripEndDate").value = dateKey;
+  document.getElementById("driverTripEndTime").value = "";
+  document.getElementById("deleteDriverTripBtn").disabled = true;
+  const existingCount = tripEntriesForRecord(workHourRecord(dateKey,currentDriverMode)).length;
+  showDriverTripStatus(existingCount
+    ? `Новий рейс за ${shortWorkDate(dateKey)}. Попередні записи цього дня залишаться.`
+    : `Новий рейс за ${shortWorkDate(dateKey)}. Вкажи час і дати.`,"ok");
+  document.getElementById("driverTripStartTime").focus();
+}
+
 function showDriverTripStatus(text,kind="warn"){
   const status = document.getElementById("driverTripStatus");
   status.className = `notice ${kind}`;
@@ -1487,41 +1563,44 @@ async function saveDriverTrip(){
   if(dates.length > 60) return showDriverTripStatus("Один рейс не може бути довшим за 60 днів","warn");
   if(startDate === endDate && endTime < startTime) return showDriverTripStatus("Час повернення не може бути раніше часу виїзду","warn");
 
-  const selectedDate = document.getElementById("driverHoursDate").value || startDate;
-  const selectedRecord = workHourRecord(selectedDate,currentDriverMode);
-  const startRecord = workHourRecord(startDate,currentDriverMode);
-  const tripId = selectedRecord.tripId || startRecord.tripId || `trip-${Date.now().toString(36)}`;
+  const tripId = editingDriverTripId && editingDriverTripId !== "__new__"
+    ? editingDriverTripId
+    : `trip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
   const oldDates = [];
   Object.keys(workHours || {}).forEach(dateKey => {
     const record = workHourRecord(dateKey,currentDriverMode);
-    if(record.tripId === tripId) oldDates.push(dateKey);
+    if(tripEntriesForRecord(record).some(entry => entry.tripId === tripId)) oldDates.push(dateKey);
   });
-  const payloadByDate = {};
+  const eventByDate = {};
+  const updatedAt = Date.now();
   dates.forEach((dateKey,index) => {
     let tripText = "У рейсі";
     if(dates.length === 1) tripText = `Рейс ${startTime}-${endTime}`;
     else if(index === 0) tripText = `Виїхав у рейс о ${startTime}`;
     else if(index === dates.length - 1) tripText = `Повернувся з рейсу о ${endTime}`;
-    payloadByDate[dateKey] = tripFieldPayload({
+    eventByDate[dateKey] = {
       tripId,
       tripText,
       tripStartDate:startDate,
       tripStartTime:startTime,
       tripEndDate:endDate,
       tripEndTime:endTime,
-      tripUpdatedAt:Date.now()
-    });
+      tripUpdatedAt:updatedAt
+    };
   });
-  document.getElementById("driverHoursDate").value = startDate;
+  document.getElementById("driverHoursDate").value = endDate;
   const saveButton = document.getElementById("saveDriverTripBtn");
   saveButton.disabled = true;
   saveButton.textContent = "Зберігаю...";
   try{
     const affectedDates = [...new Set([...oldDates,...dates])];
-    await Promise.all(affectedDates.map(dateKey => update(
-      ref(db,`workHours/${dateKey}/${currentDriverMode}`),
-      payloadByDate[dateKey] || tripFieldPayload(null)
-    )));
+    await Promise.all(affectedDates.map(dateKey => {
+      const tripMap = tripMapForRecord(workHourRecord(dateKey,currentDriverMode));
+      delete tripMap[tripId];
+      if(eventByDate[dateKey]) tripMap[tripId] = eventByDate[dateKey];
+      return update(ref(db,`workHours/${dateKey}/${currentDriverMode}`),tripRecordPayload(tripMap));
+    }));
+    editingDriverTripId = tripId;
     renderDriverHours();
     showDriverTripStatus(`Рейс з ${shortWorkDate(startDate)} ${startTime} по ${shortWorkDate(endDate)} ${endTime} збережено`,"ok");
   }catch(error){
@@ -1536,7 +1615,10 @@ async function saveDriverTrip(){
 async function deleteDriverTrip(){
   if(currentDriverMode === "") return showNotice("Спочатку вибери водія","warn");
   const selectedDate = document.getElementById("driverHoursDate").value || localDateKey();
-  const tripId = workHourRecord(selectedDate,currentDriverMode).tripId;
+  const record = workHourRecord(selectedDate,currentDriverMode);
+  const tripId = editingDriverTripId && editingDriverTripId !== "__new__"
+    ? editingDriverTripId
+    : sortedTripEntries(record).at(-1)?.tripId;
   if(!tripId) return showNotice("На вибрану дату немає багатоденного рейсу","warn");
   await deleteDriverTripById(tripId);
 }
@@ -1547,9 +1629,15 @@ async function deleteDriverTripById(tripId){
   const dates = [];
   Object.keys(workHours || {}).forEach(dateKey => {
     const record = workHourRecord(dateKey,currentDriverMode);
-    if(record.tripId === tripId) dates.push(dateKey);
+    if(tripEntriesForRecord(record).some(entry => entry.tripId === tripId)) dates.push(dateKey);
   });
-  await Promise.all(dates.map(dateKey => update(ref(db,`workHours/${dateKey}/${currentDriverMode}`),tripFieldPayload(null))));
+  await Promise.all(dates.map(dateKey => {
+    const tripMap = tripMapForRecord(workHourRecord(dateKey,currentDriverMode));
+    delete tripMap[tripId];
+    return update(ref(db,`workHours/${dateKey}/${currentDriverMode}`),tripRecordPayload(tripMap));
+  }));
+  editingDriverTripId = "";
+  renderDriverHours();
   showDriverTripStatus("Запис рейсу видалено","ok");
 }
 
@@ -1701,7 +1789,10 @@ document.getElementById("driverPersonalPassword").addEventListener("keydown", ev
   if(entry.hash && !currentDriverCanAccess()) unlockDriverFolder();
   else saveDriverPassword();
 });
-document.getElementById("driverHoursDate").addEventListener("change", renderDriverHours);
+document.getElementById("driverHoursDate").addEventListener("change", () => {
+  editingDriverTripId = "";
+  renderDriverHours();
+});
 document.getElementById("driverStartWorkBtn").addEventListener("click", () => markDriverWorkTime("start"));
 document.getElementById("driverEndWorkBtn").addEventListener("click", () => markDriverWorkTime("end"));
 document.getElementById("saveDriverHoursBtn").addEventListener("click", async () => {
@@ -1709,6 +1800,7 @@ document.getElementById("saveDriverHoursBtn").addEventListener("click", async ()
   await new Promise(resolve => setTimeout(resolve,0));
   await saveDriverHours();
 });
+document.getElementById("newDriverTripBtn").addEventListener("click", startNewDriverTrip);
 document.getElementById("saveDriverTripBtn").addEventListener("click", async () => {
   if(document.activeElement instanceof HTMLElement) document.activeElement.blur();
   await new Promise(resolve => setTimeout(resolve,0));
@@ -2885,6 +2977,7 @@ function renderCurrentRoute(){
 
 document.getElementById("driverModeSelect").addEventListener("change", e=>{
   currentDriverMode = e.target.value;
+  editingDriverTripId = "";
   selectedDriverRouteId = "";
   document.getElementById("driverPersonalPassword").value = "";
   renderDriverAccess();
