@@ -187,6 +187,17 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .row-important td{background:#fef3c7!important}
 .important-flag{display:inline-block;background:#dc2626;color:#fff;border-radius:999px;padding:7px 12px;font-weight:800;font-size:13px;margin:0 0 8px}
 .point-note{margin-top:10px;padding:10px 12px;border-left:5px solid #2563eb;background:#eff6ff;border-radius:10px;color:#1e3a8a;font-weight:700;white-space:pre-wrap}
+.sms-last{margin-top:10px;padding:9px 11px;border-left:5px solid #16a34a;background:#f0fdf4;border-radius:10px;color:#166534;font-size:13px;font-weight:800}
+.sms-form{display:grid;gap:12px}
+.sms-field{display:grid;gap:6px;font-weight:800}
+.sms-field textarea{min-height:120px}
+.sms-token-box{padding:12px;border:1px solid #f59e0b;border-radius:12px;background:#fffbeb}
+.sms-token-ready{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #86efac;border-radius:12px;background:#f0fdf4;color:#166534;font-weight:800}
+.sms-token-ready button{padding:8px 10px;font-size:12px}
+.sms-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#475569;font-size:13px;font-weight:800}
+.sms-status{min-height:20px;font-size:14px;font-weight:800}
+.sms-status.error{color:#b91c1c}
+.sms-status.ok{color:#166534}
 .driver-report{margin-top:14px;padding:14px;border:2px solid #a78bfa;border-radius:16px;background:#f5f3ff}
 .driver-report-title{font-size:19px;font-weight:800;color:#5b21b6;margin-bottom:10px}
 .driver-report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
@@ -797,6 +808,43 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
   </div>
 </div>
 
+<div id="smsEditModal" class="edit-modal hidden">
+  <div class="edit-box" style="max-width:680px">
+    <div class="edit-title">Надіслати SMS клієнту</div>
+    <div class="sms-form">
+      <label class="sms-field">Номер клієнта
+        <select id="smsPhoneSelect"></select>
+      </label>
+      <label class="sms-field">Шаблон повідомлення
+        <select id="smsTemplateSelect">
+          <option value="today">Сьогодні виїде авто</option>
+          <option value="road">Авто вже в дорозі</option>
+          <option value="postponed">Доставку перенесено</option>
+        </select>
+      </label>
+      <label class="sms-field">Текст SMS
+        <textarea id="smsTextInput" maxlength="661"></textarea>
+      </label>
+      <div id="smsTextMeta" class="sms-meta"></div>
+      <div id="smsTokenBox" class="sms-token-box">
+        <label class="sms-field">Токен HTTP API TurboSMS
+          <input id="smsTokenInput" type="password" autocomplete="off" placeholder="Вставте токен із налаштувань API" />
+        </label>
+        <div class="small" style="margin-top:7px">Токен не записується у програму або Firebase. Він зберігається лише в цій вкладці до її закриття.</div>
+      </div>
+      <div id="smsTokenReady" class="sms-token-ready hidden">
+        <span>Токен TurboSMS готовий для цієї вкладки</span>
+        <button id="forgetSmsTokenBtn" class="secondary" type="button">Забути токен</button>
+      </div>
+      <div id="smsSendStatus" class="sms-status"></div>
+    </div>
+    <div class="edit-actions">
+      <button class="secondary" id="cancelSmsBtn" type="button">Скасувати</button>
+      <button class="green" id="sendSmsBtn" type="button">Надіслати SMS</button>
+    </div>
+  </div>
+</div>
+
 <div id="deliveryEditModal" class="edit-modal hidden">
   <div class="edit-box">
     <div id="deliveryEditTitle" class="edit-title">Редагувати доставку</div>
@@ -836,6 +884,9 @@ const AUTH_KEY = "star_logist_auth_ok";
 const ROLE_KEY = "star_logist_role";
 const AUTH_VERSION = "2026-05-27-role-passwords-v2";
 const AUTH_VERSION_KEY = "star_logist_auth_version";
+const TURBOSMS_TOKEN_SESSION_KEY = "star_logist_turbosms_token";
+const TURBOSMS_API_URL = "https://api.turbosms.ua/message/send.json";
+const TURBOSMS_SENDER = "STARLINE";
 const firebaseConfig = {
   "apiKey": "AIzaSyDT8lXwV-DhkwuF9Vq8ZrOipgJ_TtabePc",
   "authDomain": "star-logist.firebaseapp.com",
@@ -2182,6 +2233,7 @@ const colorMap = {
 let editingPoint = null;
 let editingCostPoint = null;
 let editingNotePoint = null;
+let editingSmsPoint = null;
 
 function normalizeColor(color){
   return colorMap[String(color || "").trim().toLowerCase()] || "";
@@ -2689,6 +2741,158 @@ document.getElementById("noteEditModal").addEventListener("click", event => {
   if(event.target.id === "noteEditModal") closeNoteEditor();
 });
 
+const SMS_TEMPLATES = {
+  today:"Добрий день! Сьогодні до вас виїде авто. Час уточнить водій. STARLINE",
+  road:"Добрий день! Авто з вашим замовленням уже в дорозі. STARLINE",
+  postponed:"Доставку перенесено. Новий час уточнить менеджер. STARLINE"
+};
+
+function normalizeSmsPhone(raw){
+  const digits = String(raw || "").replace(/\D/g, "");
+  if(digits.length === 12 && digits.startsWith("380")) return digits;
+  if(digits.length === 10 && digits.startsWith("0")) return `38${digits}`;
+  return "";
+}
+
+function smsSegmentInfo(text){
+  const value = String(text || "");
+  const isUnicode = /[^@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1BÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà]/.test(value);
+  const limits = isUnicode
+    ? [70,133,199,265,331,397,463,529,595,661]
+    : [160,305,457,609,761,913,1065,1217,1369,1521];
+  const found = limits.findIndex(limit => value.length <= limit);
+  return { length:value.length, segments:found === -1 ? 10 : found + 1, limit:limits[found === -1 ? 9 : found], isUnicode };
+}
+
+function updateSmsTextMeta(){
+  const info = smsSegmentInfo(document.getElementById("smsTextInput").value);
+  document.getElementById("smsTextMeta").innerHTML = `<span>${info.length} символів</span><span>${info.segments} SMS · межа ${info.limit}</span>`;
+}
+
+function renderSmsTokenState(){
+  const hasToken = !!sessionStorage.getItem(TURBOSMS_TOKEN_SESSION_KEY);
+  document.getElementById("smsTokenBox").classList.toggle("hidden", hasToken);
+  document.getElementById("smsTokenReady").classList.toggle("hidden", !hasToken);
+  if(hasToken) document.getElementById("smsTokenInput").value = "";
+}
+
+function openSmsEditor(routeId, point){
+  const phones = extractRoutePhones([point]);
+  if(!phones.length) return showNotice("У цій доставці не знайдено номер телефону","warn");
+  editingSmsPoint = { routeId, pointId:point.id };
+  const phoneSelect = document.getElementById("smsPhoneSelect");
+  phoneSelect.innerHTML = phones.map(phone => {
+    const normalized = normalizeSmsPhone(phone.number);
+    return `<option value="${escapeAttr(normalized)}">${escapeHtml(phone.number)}</option>`;
+  }).join("");
+  const templateId = String(point.status || "").toLowerCase().includes("перенес") ? "postponed" : "today";
+  document.getElementById("smsTemplateSelect").value = templateId;
+  document.getElementById("smsTextInput").value = SMS_TEMPLATES[templateId];
+  const status = document.getElementById("smsSendStatus");
+  status.textContent = "";
+  status.className = "sms-status";
+  renderSmsTokenState();
+  updateSmsTextMeta();
+  document.getElementById("smsEditModal").classList.remove("hidden");
+}
+
+function closeSmsEditor(){
+  editingSmsPoint = null;
+  document.getElementById("smsEditModal").classList.add("hidden");
+  document.getElementById("smsTokenInput").value = "";
+  document.getElementById("smsSendStatus").textContent = "";
+}
+
+function smsLastHtml(point){
+  if(!point?.smsLast?.sentAt) return "";
+  const when = new Date(point.smsLast.sentAt).toLocaleString("uk-UA", {dateStyle:"short", timeStyle:"short"});
+  return `<div class="sms-last">SMS на ${escapeHtml(formatPhone(point.smsLast.phone || ""))} · ${escapeHtml(when)}</div>`;
+}
+
+async function sendDeliverySms(){
+  if(!editingSmsPoint) return;
+  const route = routes[editingSmsPoint.routeId];
+  const point = (route?.points || []).find(item => item.id === editingSmsPoint.pointId);
+  if(!route || !point) return showNotice("Доставку не знайдено","err");
+  const phone = normalizeSmsPhone(document.getElementById("smsPhoneSelect").value);
+  const textValue = document.getElementById("smsTextInput").value.trim();
+  const status = document.getElementById("smsSendStatus");
+  if(!phone){ status.textContent = "Перевірте номер телефону"; status.className = "sms-status error"; return; }
+  if(!textValue){ status.textContent = "Введіть текст повідомлення"; status.className = "sms-status error"; return; }
+  if(textValue.length > 661){ status.textContent = "Повідомлення задовге"; status.className = "sms-status error"; return; }
+  let token = sessionStorage.getItem(TURBOSMS_TOKEN_SESSION_KEY) || document.getElementById("smsTokenInput").value.trim();
+  if(!token){ status.textContent = "Вставте токен HTTP API TurboSMS"; status.className = "sms-status error"; return; }
+  if(point.smsLast?.phone === phone){
+    const repeat = confirm("На цей номер уже надсилали SMS для цієї доставки. Надіслати ще раз?");
+    if(!repeat) return;
+  }
+  const sendBtn = document.getElementById("sendSmsBtn");
+  sendBtn.disabled = true;
+  sendBtn.textContent = "Надсилаю…";
+  status.textContent = "З’єднання з TurboSMS…";
+  status.className = "sms-status";
+  const sequenceId = `sl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`;
+  try{
+    const response = await fetch(TURBOSMS_API_URL, {
+      method:"POST",
+      headers:{
+        "Authorization":`Bearer ${token}`,
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        sequence_id:sequenceId,
+        recipients:[phone],
+        sms:{ sender:TURBOSMS_SENDER, text:textValue }
+      })
+    });
+    const result = await response.json();
+    const item = Array.isArray(result?.response_result) ? result.response_result.find(entry => normalizeSmsPhone(entry.phone) === phone) || result.response_result[0] : null;
+    const accepted = item ? Number(item.response_code) === 0 && !!item.message_id : Number(result?.response_code) === 0;
+    if(!accepted){
+      const errorCode = item?.response_status || result?.response_status || `HTTP ${response.status}`;
+      if(/AUTH|TOKEN|UNAUTHORIZED/i.test(errorCode)) sessionStorage.removeItem(TURBOSMS_TOKEN_SESSION_KEY);
+      throw new Error(errorCode);
+    }
+    sessionStorage.setItem(TURBOSMS_TOKEN_SESSION_KEY, token);
+    const sentAt = Date.now();
+    await updatePoint(editingSmsPoint.routeId, editingSmsPoint.pointId, {
+      smsLast:{
+        phone,
+        text:textValue,
+        sentAt,
+        sender:TURBOSMS_SENDER,
+        messageId:item?.message_id || "",
+        sequenceId
+      }
+    }, `SMS на ${formatPhone(phone)} прийнято TurboSMS`);
+    closeSmsEditor();
+    showNotice("SMS прийнято TurboSMS для відправки","ok");
+  }catch(error){
+    status.textContent = `Не вдалося надіслати: ${error?.message || "невідома помилка"}`;
+    status.className = "sms-status error";
+    renderSmsTokenState();
+  }finally{
+    sendBtn.disabled = false;
+    sendBtn.textContent = "Надіслати SMS";
+  }
+}
+
+document.getElementById("smsTemplateSelect").addEventListener("change", event => {
+  document.getElementById("smsTextInput").value = SMS_TEMPLATES[event.target.value] || "";
+  updateSmsTextMeta();
+});
+document.getElementById("smsTextInput").addEventListener("input", updateSmsTextMeta);
+document.getElementById("cancelSmsBtn").addEventListener("click", closeSmsEditor);
+document.getElementById("sendSmsBtn").addEventListener("click", sendDeliverySms);
+document.getElementById("forgetSmsTokenBtn").addEventListener("click", () => {
+  sessionStorage.removeItem(TURBOSMS_TOKEN_SESSION_KEY);
+  renderSmsTokenState();
+  setTimeout(() => document.getElementById("smsTokenInput").focus(), 0);
+});
+document.getElementById("smsEditModal").addEventListener("click", event => {
+  if(event.target.id === "smsEditModal") closeSmsEditor();
+});
+
 document.addEventListener("click", async event => {
   const btn = event.target.closest("[data-copy-phones]");
   if(!btn) return;
@@ -2975,6 +3179,7 @@ function renderCurrentRoute(){
     rawDiv.innerHTML = richPointHtml(point);
     rawTd.appendChild(rawDiv);
     if(point.driverNote) rawTd.insertAdjacentHTML("beforeend", noteHtml(point));
+    if(point.smsLast) rawTd.insertAdjacentHTML("beforeend", smsLastHtml(point));
     tr2.appendChild(rawTd);
 
     const tr3 = document.createElement("tr");
@@ -2998,6 +3203,7 @@ function renderCurrentRoute(){
       return b;
     }
 
+    btnWrap.appendChild(makeBtn(point.smsLast ? "SMS ✓" : "SMS клієнту",point.smsLast ? "green" : "blue",()=>openSmsEditor(currentRouteId, point)));
     btnWrap.appendChild(makeBtn("Вгору","secondary",()=>movePoint(currentRouteId, point.id, -1)));
     btnWrap.appendChild(makeBtn("Вниз","secondary",()=>movePoint(currentRouteId, point.id, 1)));
     btnWrap.appendChild(makeBtn("Очікує","waiting-btn",()=>updatePoint(currentRouteId, point.id, {status:"Очікує"}, "Статус: Очікує")));
