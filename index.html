@@ -81,7 +81,9 @@ button{border:none;border-radius:14px;padding:12px 18px;cursor:pointer;font-size
 .route-color-button[data-route-color=""]{background:#fff}
 .route-color-button[data-route-color=""]::after{content:"";position:absolute;width:21px;height:2px;background:#dc2626;left:3px;top:12px;transform:rotate(-45deg);border-radius:2px}
 .driver-grid{display:grid;grid-template-columns:1fr;gap:8px}
-.driver-editor-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,.7fr) auto;gap:8px;align-items:center}
+.driver-editor-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc}
+.driver-name-input{grid-column:1/-1;min-width:0;font-weight:800;background:#fff}
+.driver-phone-input{min-width:0;background:#fff}
 .driver-editor-row button{padding:10px 12px;font-size:12px}
 .driver-access-status{padding:10px 12px;border-radius:12px;background:#f1f5f9;color:#334155;font-weight:800;margin-bottom:10px}
 .driver-access-status.unlocked{background:#dcfce7;color:#166534}
