@@ -831,6 +831,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
       <label class="sms-field">Шаблон повідомлення
         <select id="smsTemplateSelect">
           <option value="today">Сьогодні виїде авто</option>
+          <option value="departed">Авто виїхало на доставку техніки</option>
           <option value="road">Авто вже в дорозі</option>
           <option value="postponed">Доставку перенесено</option>
         </select>
@@ -2784,6 +2785,9 @@ const SMS_TEMPLATES = {
   today:phone => phone
     ? `Добрий день! Сьогодні доставка. Водій: ${formatPhone(phone)}. STARLINE`
     : "Добрий день! Сьогодні доставка. Час уточнить водій. STARLINE",
+  departed:phone => phone
+    ? `Добрий день! Сьогодні авто виїхало на вашу доставку побутової техніки. Номер водія для уточнення часу доставки: ${formatPhone(phone)}. STARLINE`
+    : "Добрий день! Сьогодні авто виїхало на вашу доставку побутової техніки. Час доставки уточнить водій. STARLINE",
   road:phone => phone
     ? `Добрий день! Авто вже в дорозі. Водій: ${formatPhone(phone)}. STARLINE`
     : "Добрий день! Авто вже в дорозі. STARLINE",
