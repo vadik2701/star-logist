@@ -81,7 +81,7 @@ button{border:none;border-radius:14px;padding:12px 18px;cursor:pointer;font-size
 .route-color-button[data-route-color=""]{background:#fff}
 .route-color-button[data-route-color=""]::after{content:"";position:absolute;width:21px;height:2px;background:#dc2626;left:3px;top:12px;transform:rotate(-45deg);border-radius:2px}
 .driver-grid{display:grid;grid-template-columns:1fr;gap:8px}
-.driver-editor-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.driver-editor-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,.7fr) auto;gap:8px;align-items:center}
 .driver-editor-row button{padding:10px 12px;font-size:12px}
 .driver-access-status{padding:10px 12px;border-radius:12px;background:#f1f5f9;color:#334155;font-weight:800;margin-bottom:10px}
 .driver-access-status.unlocked{background:#dcfce7;color:#166534}
@@ -198,6 +198,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .sms-status{min-height:20px;font-size:14px;font-weight:800}
 .sms-status.error{color:#b91c1c}
 .sms-status.ok{color:#166534}
+.sms-route-summary{padding:11px 12px;border:1px solid #93c5fd;border-radius:12px;background:#eff6ff;color:#1e3a8a;font-weight:800}
 .driver-report{margin-top:14px;padding:14px;border:2px solid #a78bfa;border-radius:16px;background:#f5f3ff}
 .driver-report-title{font-size:19px;font-weight:800;color:#5b21b6;margin-bottom:10px}
 .driver-report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
@@ -280,6 +281,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 }
 @media (max-width: 640px){
   .driver-actions{grid-template-columns:1fr}
+  .driver-editor-row{grid-template-columns:1fr}
   .raw{font-size:16px}
   .delivery-controls,.delivery-route-box{grid-template-columns:1fr}
   .delivery-counts{grid-template-columns:1fr}
@@ -482,7 +484,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
               <button class="blue" id="addDriverBtn">Додати водія</button>
               <button class="secondary" id="saveDriversBtn">Зберегти водіїв</button>
             </div>
-            <div class="small" style="margin-top:8px">Після додавання або зміни імені натисни “Зберегти водіїв”.</div>
+            <div class="small" style="margin-top:8px">Біля імені вкажи телефон водія. Після змін натисни “Зберегти водіїв”. Цей номер можна автоматично додати в SMS клієнтам.</div>
           </div>
 
           <div class="panel">
@@ -520,6 +522,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
               <button class="secondary" id="copyRouteIdBtn">Копіювати ID</button>
               <button class="blue" id="changeRouteDriverBtn">Змінити водія</button>
               <button class="blue" id="changeRouteVehicleBtn">Змінити машину</button>
+              <button class="green" id="smsRouteBtn">SMS всьому маршруту</button>
               <button class="blue" id="printRouteBtn">Друк маршруту</button>
               <button class="secondary" id="archiveRouteBtn">Завершити маршрут</button>
               <button class="danger" id="deleteRouteBtn">Видалити маршрут</button>
@@ -810,10 +813,18 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 
 <div id="smsEditModal" class="edit-modal hidden">
   <div class="edit-box" style="max-width:680px">
-    <div class="edit-title">Надіслати SMS клієнту</div>
+    <div class="edit-title" id="smsEditTitle">Надіслати SMS клієнту</div>
     <div class="sms-form">
-      <label class="sms-field">Номер клієнта
+      <label class="sms-field" id="smsPhoneField">Номер клієнта
         <select id="smsPhoneSelect"></select>
+      </label>
+      <div id="smsRouteSummary" class="sms-route-summary hidden"></div>
+      <label class="sms-field">Номер водія
+        <select id="smsDriverSelect"></select>
+      </label>
+      <label id="smsSkipSentField" class="sms-field hidden" style="grid-template-columns:auto 1fr;align-items:center">
+        <input id="smsSkipSentInput" type="checkbox" checked style="width:auto" />
+        Не надсилати повторно точкам, де SMS вже було відправлено
       </label>
       <label class="sms-field">Шаблон повідомлення
         <select id="smsTemplateSelect">
@@ -902,6 +913,7 @@ const db = getDatabase(app);
 
 const defaultDrivers = ["Водій 1","Водій 2","Водій 3","Водій 4","Водій 5","Водій 6","Водій 7"];
 let drivers = [...defaultDrivers];
+let driverPhones = [];
 let vehicles = [];
 let starTtnSchedule = { rows:[] };
 let routes = {};
@@ -1187,26 +1199,36 @@ function renderDriversEditor(){
     const row = document.createElement("div");
     row.className = "driver-editor-row";
     const input = document.createElement("input");
+    input.className = "driver-name-input";
     input.value = name;
     input.placeholder = `Водій ${i+1}`;
     input.dataset.index = i;
+    const phoneInput = document.createElement("input");
+    phoneInput.className = "driver-phone-input";
+    phoneInput.value = driverPhones[i] || "";
+    phoneInput.placeholder = "Телефон водія, напр. 0671234567";
+    phoneInput.inputMode = "tel";
+    phoneInput.dataset.index = i;
     const resetButton = document.createElement("button");
     resetButton.type = "button";
     resetButton.className = driverPasswords[String(i)]?.hash ? "danger" : "secondary";
     resetButton.textContent = driverPasswords[String(i)]?.hash ? "Скинути пароль" : "Пароля немає";
     resetButton.disabled = !driverPasswords[String(i)]?.hash;
     resetButton.onclick = () => resetDriverPassword(String(i));
-    row.append(input,resetButton);
+    row.append(input,phoneInput,resetButton);
     wrap.appendChild(row);
   });
 }
 
 function addDriver(){
-  const inputs = [...document.querySelectorAll("#driversEditor input")];
+  const inputs = [...document.querySelectorAll("#driversEditor .driver-name-input")];
+  const phoneInputs = [...document.querySelectorAll("#driversEditor .driver-phone-input")];
   drivers = inputs.map((input, index) => input.value.trim() || `Водій ${index+1}`);
+  driverPhones = phoneInputs.map(input => input.value.trim());
   drivers.push(`Водій ${drivers.length + 1}`);
+  driverPhones.push("");
   renderDriversEditor();
-  const newInput = document.querySelector("#driversEditor input:last-child");
+  const newInput = document.querySelector("#driversEditor .driver-editor-row:last-child .driver-name-input");
   if(newInput){
     newInput.focus();
     newInput.select();
@@ -1289,9 +1311,11 @@ function listenVehicles(){
 }
 
 async function saveDrivers(){
-  const inputs = [...document.querySelectorAll("#driversEditor input")];
+  const inputs = [...document.querySelectorAll("#driversEditor .driver-name-input")];
+  const phoneInputs = [...document.querySelectorAll("#driversEditor .driver-phone-input")];
   drivers = inputs.map((i, idx)=> i.value.trim() || `Водій ${idx+1}`);
-  await set(ref(db, "settings/drivers"), drivers);
+  driverPhones = phoneInputs.map(input => input.value.trim());
+  await update(ref(db, "settings"), {drivers, driverPhones});
   renderDriverSelects();
   renderRouteList();
   renderDriverRouteList();
@@ -1317,6 +1341,14 @@ function listenDrivers(){
   });
 }
 
+function listenDriverPhones(){
+  onValue(ref(db, "settings/driverPhones"), snap => {
+    const value = snap.val();
+    driverPhones = Array.isArray(value) ? value.map(item => String(item || "").trim()) : [];
+    renderDriversEditor();
+  });
+}
+
 function listenRoutes(){
   onValue(ref(db, "routes"), snap => {
     routes = snap.val() || {};
@@ -1334,6 +1366,10 @@ function listenRoutes(){
 
 function driverNameById(driverId){
   return drivers[Number(driverId)] || "—";
+}
+
+function driverPhoneById(driverId){
+  return driverPhones[Number(driverId)] || "";
 }
 
 function routeVehicleLabel(route){
@@ -2234,6 +2270,7 @@ let editingPoint = null;
 let editingCostPoint = null;
 let editingNotePoint = null;
 let editingSmsPoint = null;
+let editingSmsMode = "single";
 
 function normalizeColor(color){
   return colorMap[String(color || "").trim().toLowerCase()] || "";
@@ -2742,9 +2779,15 @@ document.getElementById("noteEditModal").addEventListener("click", event => {
 });
 
 const SMS_TEMPLATES = {
-  today:"Добрий день! Сьогодні до вас виїде авто. Час уточнить водій. STARLINE",
-  road:"Добрий день! Авто з вашим замовленням уже в дорозі. STARLINE",
-  postponed:"Доставку перенесено. Новий час уточнить менеджер. STARLINE"
+  today:phone => phone
+    ? `Добрий день! Сьогодні доставка. Водій: ${formatPhone(phone)}. STARLINE`
+    : "Добрий день! Сьогодні доставка. Час уточнить водій. STARLINE",
+  road:phone => phone
+    ? `Добрий день! Авто вже в дорозі. Водій: ${formatPhone(phone)}. STARLINE`
+    : "Добрий день! Авто вже в дорозі. STARLINE",
+  postponed:phone => phone
+    ? `Доставку перенесено. Водій: ${formatPhone(phone)}. STARLINE`
+    : "Доставку перенесено. Новий час уточнить менеджер. STARLINE"
 };
 
 function normalizeSmsPhone(raw){
@@ -2776,10 +2819,65 @@ function renderSmsTokenState(){
   if(hasToken) document.getElementById("smsTokenInput").value = "";
 }
 
+function selectedSmsDriverPhone(){
+  return normalizeSmsPhone(document.getElementById("smsDriverSelect").value);
+}
+
+function applySmsTemplate(){
+  const templateId = document.getElementById("smsTemplateSelect").value;
+  const template = SMS_TEMPLATES[templateId] || SMS_TEMPLATES.today;
+  document.getElementById("smsTextInput").value = template(selectedSmsDriverPhone());
+  updateSmsTextMeta();
+}
+
+function renderSmsDriverSelect(route){
+  const select = document.getElementById("smsDriverSelect");
+  const options = drivers.map((name,index) => ({
+    id:String(index),
+    name,
+    phone:normalizeSmsPhone(driverPhoneById(index))
+  })).filter(item => item.phone);
+  select.disabled = !options.length;
+  select.innerHTML = options.length
+    ? '<option value="">Без номера водія</option>' + options.map(item => `<option value="${escapeAttr(item.phone)}" data-driver-id="${item.id}">${escapeHtml(item.name)} · ${escapeHtml(formatPhone(item.phone))}</option>`).join("")
+    : '<option value="">Спочатку збережіть телефони водіїв</option>';
+  const assigned = options.find(item => item.id === String(route?.driverId));
+  select.value = assigned?.phone || "";
+}
+
+function collectRouteSmsTargets(route, skipSent = true){
+  const targets = new Map();
+  let withoutPhone = 0;
+  let alreadySent = 0;
+  (route?.points || []).forEach(point => {
+    const phone = normalizeSmsPhone(extractRoutePhones([point])[0]?.number);
+    if(!phone){ withoutPhone += 1; return; }
+    if(skipSent && normalizeSmsPhone(point.smsLast?.phone) === phone){ alreadySent += 1; return; }
+    if(!targets.has(phone)) targets.set(phone,{phone,points:[]});
+    targets.get(phone).points.push(point);
+  });
+  return {targets:[...targets.values()],withoutPhone,alreadySent};
+}
+
+function updateRouteSmsSummary(){
+  if(editingSmsMode !== "route" || !editingSmsPoint) return;
+  const route = routes[editingSmsPoint.routeId];
+  const skipSent = document.getElementById("smsSkipSentInput").checked;
+  const summary = collectRouteSmsTargets(route,skipSent);
+  document.getElementById("smsRouteSummary").textContent = `Буде надіслано: ${summary.targets.length}. Без номера: ${summary.withoutPhone}. Уже повідомлено: ${summary.alreadySent}.`;
+  document.getElementById("sendSmsBtn").textContent = `Надіслати ${summary.targets.length} SMS`;
+}
+
 function openSmsEditor(routeId, point){
   const phones = extractRoutePhones([point]);
   if(!phones.length) return showNotice("У цій доставці не знайдено номер телефону","warn");
+  editingSmsMode = "single";
   editingSmsPoint = { routeId, pointId:point.id };
+  const route = routes[routeId];
+  document.getElementById("smsEditTitle").textContent = "Надіслати SMS клієнту";
+  document.getElementById("smsPhoneField").classList.remove("hidden");
+  document.getElementById("smsRouteSummary").classList.add("hidden");
+  document.getElementById("smsSkipSentField").classList.add("hidden");
   const phoneSelect = document.getElementById("smsPhoneSelect");
   phoneSelect.innerHTML = phones.map(phone => {
     const normalized = normalizeSmsPhone(phone.number);
@@ -2787,7 +2885,9 @@ function openSmsEditor(routeId, point){
   }).join("");
   const templateId = String(point.status || "").toLowerCase().includes("перенес") ? "postponed" : "today";
   document.getElementById("smsTemplateSelect").value = templateId;
-  document.getElementById("smsTextInput").value = SMS_TEMPLATES[templateId];
+  renderSmsDriverSelect(route);
+  applySmsTemplate();
+  document.getElementById("sendSmsBtn").textContent = "Надіслати SMS";
   const status = document.getElementById("smsSendStatus");
   status.textContent = "";
   status.className = "sms-status";
@@ -2796,8 +2896,31 @@ function openSmsEditor(routeId, point){
   document.getElementById("smsEditModal").classList.remove("hidden");
 }
 
+function openRouteSmsEditor(){
+  const route = routes[currentRouteId];
+  if(!route) return showNotice("Спочатку виберіть маршрут","warn");
+  if(!(route.points || []).length) return showNotice("У маршруті немає точок","warn");
+  editingSmsMode = "route";
+  editingSmsPoint = {routeId:currentRouteId,pointId:null};
+  document.getElementById("smsEditTitle").textContent = "Надіслати SMS всьому маршруту";
+  document.getElementById("smsPhoneField").classList.add("hidden");
+  document.getElementById("smsRouteSummary").classList.remove("hidden");
+  document.getElementById("smsSkipSentField").classList.remove("hidden");
+  document.getElementById("smsSkipSentInput").checked = true;
+  document.getElementById("smsTemplateSelect").value = "today";
+  renderSmsDriverSelect(route);
+  applySmsTemplate();
+  updateRouteSmsSummary();
+  const status = document.getElementById("smsSendStatus");
+  status.textContent = "";
+  status.className = "sms-status";
+  renderSmsTokenState();
+  document.getElementById("smsEditModal").classList.remove("hidden");
+}
+
 function closeSmsEditor(){
   editingSmsPoint = null;
+  editingSmsMode = "single";
   document.getElementById("smsEditModal").classList.add("hidden");
   document.getElementById("smsTokenInput").value = "";
   document.getElementById("smsSendStatus").textContent = "";
@@ -2812,23 +2935,31 @@ function smsLastHtml(point){
 async function sendDeliverySms(){
   if(!editingSmsPoint) return;
   const route = routes[editingSmsPoint.routeId];
-  const point = (route?.points || []).find(item => item.id === editingSmsPoint.pointId);
-  if(!route || !point) return showNotice("Доставку не знайдено","err");
-  const phone = normalizeSmsPhone(document.getElementById("smsPhoneSelect").value);
+  const point = editingSmsMode === "single" ? (route?.points || []).find(item => item.id === editingSmsPoint.pointId) : null;
+  if(!route || (editingSmsMode === "single" && !point)) return showNotice("Доставку не знайдено","err");
   const textValue = document.getElementById("smsTextInput").value.trim();
   const status = document.getElementById("smsSendStatus");
-  if(!phone){ status.textContent = "Перевірте номер телефону"; status.className = "sms-status error"; return; }
   if(!textValue){ status.textContent = "Введіть текст повідомлення"; status.className = "sms-status error"; return; }
   if(textValue.length > 661){ status.textContent = "Повідомлення задовге"; status.className = "sms-status error"; return; }
   let token = sessionStorage.getItem(TURBOSMS_TOKEN_SESSION_KEY) || document.getElementById("smsTokenInput").value.trim();
   if(!token){ status.textContent = "Вставте токен HTTP API TurboSMS"; status.className = "sms-status error"; return; }
-  if(point.smsLast?.phone === phone){
-    const repeat = confirm("На цей номер уже надсилали SMS для цієї доставки. Надіслати ще раз?");
-    if(!repeat) return;
+  let targetGroups;
+  if(editingSmsMode === "route"){
+    const summary = collectRouteSmsTargets(route,document.getElementById("smsSkipSentInput").checked);
+    targetGroups = summary.targets;
+    if(!targetGroups.length){ status.textContent = "Немає нових клієнтських номерів для відправки"; status.className = "sms-status error"; return; }
+    const segments = smsSegmentInfo(textValue).segments * targetGroups.length;
+    if(!confirm(`Надіслати повідомлення ${targetGroups.length} клієнтам? Орієнтовно буде списано за ${segments} SMS-сегментів.`)) return;
+  }else{
+    const phone = normalizeSmsPhone(document.getElementById("smsPhoneSelect").value);
+    if(!phone){ status.textContent = "Перевірте номер телефону"; status.className = "sms-status error"; return; }
+    if(normalizeSmsPhone(point.smsLast?.phone) === phone && !confirm("На цей номер уже надсилали SMS для цієї доставки. Надіслати ще раз?")) return;
+    targetGroups = [{phone,points:[point]}];
   }
+  const recipients = targetGroups.map(item => item.phone);
   const sendBtn = document.getElementById("sendSmsBtn");
   sendBtn.disabled = true;
-  sendBtn.textContent = "Надсилаю…";
+  sendBtn.textContent = editingSmsMode === "route" ? `Надсилаю 0/${recipients.length}…` : "Надсилаю…";
   status.textContent = "З’єднання з TurboSMS…";
   status.className = "sms-status";
   const sequenceId = `sl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`;
@@ -2841,32 +2972,47 @@ async function sendDeliverySms(){
       },
       body:JSON.stringify({
         sequence_id:sequenceId,
-        recipients:[phone],
+        recipients,
         sms:{ sender:TURBOSMS_SENDER, text:textValue }
       })
     });
     const result = await response.json();
-    const item = Array.isArray(result?.response_result) ? result.response_result.find(entry => normalizeSmsPhone(entry.phone) === phone) || result.response_result[0] : null;
-    const accepted = item ? Number(item.response_code) === 0 && !!item.message_id : Number(result?.response_code) === 0;
-    if(!accepted){
-      const errorCode = item?.response_status || result?.response_status || `HTTP ${response.status}`;
+    const resultItems = Array.isArray(result?.response_result) ? result.response_result : [];
+    const resultByPhone = new Map(resultItems.map(item => [normalizeSmsPhone(item.phone),item]));
+    const topAccepted = response.ok && Number(result?.response_code) === 0;
+    const acceptedGroups = targetGroups.filter(group => {
+      const item = resultByPhone.get(group.phone);
+      return item ? Number(item.response_code) === 0 && !!item.message_id : topAccepted;
+    });
+    if(!acceptedGroups.length){
+      const firstItem = resultItems[0];
+      const errorCode = firstItem?.response_status || result?.response_status || `HTTP ${response.status}`;
       if(/AUTH|TOKEN|UNAUTHORIZED/i.test(errorCode)) sessionStorage.removeItem(TURBOSMS_TOKEN_SESSION_KEY);
       throw new Error(errorCode);
     }
     sessionStorage.setItem(TURBOSMS_TOKEN_SESSION_KEY, token);
     const sentAt = Date.now();
-    await updatePoint(editingSmsPoint.routeId, editingSmsPoint.pointId, {
-      smsLast:{
-        phone,
+    const sentByPointId = new Map();
+    acceptedGroups.forEach(group => {
+      const item = resultByPhone.get(group.phone);
+      group.points.forEach(targetPoint => sentByPointId.set(targetPoint.id,{
+        phone:group.phone,
         text:textValue,
         sentAt,
         sender:TURBOSMS_SENDER,
+        driverPhone:selectedSmsDriverPhone(),
         messageId:item?.message_id || "",
         sequenceId
-      }
-    }, `SMS на ${formatPhone(phone)} прийнято TurboSMS`);
+      }));
+    });
+    const updatedPoints = (route.points || []).map(routePoint => sentByPointId.has(routePoint.id) ? {...routePoint,smsLast:sentByPointId.get(routePoint.id)} : routePoint);
+    const failedCount = targetGroups.length - acceptedGroups.length;
+    const historyMessage = editingSmsMode === "route"
+      ? `SMS маршруту: прийнято ${acceptedGroups.length}${failedCount ? `, помилок ${failedCount}` : ""}`
+      : `SMS на ${formatPhone(acceptedGroups[0].phone)} прийнято TurboSMS`;
+    await update(ref(db,"routes/" + editingSmsPoint.routeId), {points:updatedPoints,history:appendHistory(route,historyMessage)});
     closeSmsEditor();
-    showNotice("SMS прийнято TurboSMS для відправки","ok");
+    showNotice(failedCount ? `Надіслано: ${acceptedGroups.length}, помилок: ${failedCount}` : `TurboSMS прийняв повідомлень: ${acceptedGroups.length}`,failedCount ? "warn" : "ok");
   }catch(error){
     status.textContent = `Не вдалося надіслати: ${error?.message || "невідома помилка"}`;
     status.className = "sms-status error";
@@ -2878,9 +3024,10 @@ async function sendDeliverySms(){
 }
 
 document.getElementById("smsTemplateSelect").addEventListener("change", event => {
-  document.getElementById("smsTextInput").value = SMS_TEMPLATES[event.target.value] || "";
-  updateSmsTextMeta();
+  applySmsTemplate();
 });
+document.getElementById("smsDriverSelect").addEventListener("change", applySmsTemplate);
+document.getElementById("smsSkipSentInput").addEventListener("change", updateRouteSmsSummary);
 document.getElementById("smsTextInput").addEventListener("input", updateSmsTextMeta);
 document.getElementById("cancelSmsBtn").addEventListener("click", closeSmsEditor);
 document.getElementById("sendSmsBtn").addEventListener("click", sendDeliverySms);
@@ -2892,6 +3039,7 @@ document.getElementById("forgetSmsTokenBtn").addEventListener("click", () => {
 document.getElementById("smsEditModal").addEventListener("click", event => {
   if(event.target.id === "smsEditModal") closeSmsEditor();
 });
+document.getElementById("smsRouteBtn").addEventListener("click", openRouteSmsEditor);
 
 document.addEventListener("click", async event => {
   const btn = event.target.closest("[data-copy-phones]");
@@ -3855,6 +4003,7 @@ async function saveDriverReport(){
 document.getElementById("saveDriverReportBtn").addEventListener("click", saveDriverReport);
 
 listenDrivers();
+listenDriverPhones();
 listenVehicles();
 listenStarTtn();
 listenDriverPasswords();
