@@ -1433,6 +1433,7 @@ async function toggleCurrentRouteConducted(){
   if(!currentRouteId || !routes[currentRouteId]) return showNotice("Спочатку вибери маршрут","warn");
   const route = routes[currentRouteId];
   const conducted = !route.conducted;
+  if(!conducted && !confirm(`Зняти позначку «Проведено» з маршруту “${route.name || "Без назви"}”?`)) return;
   await update(ref(db,"routes/" + currentRouteId),{
     conducted:conducted || null,
     history:appendHistory(route,conducted ? "Маршрут позначено як проведений" : "Позначку «Проведено» знято")
