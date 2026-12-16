@@ -80,6 +80,10 @@ button{border:none;border-radius:14px;padding:12px 18px;cursor:pointer;font-size
 .route-color-button:disabled{opacity:.35;cursor:not-allowed;transform:none}
 .route-color-button[data-route-color=""]{background:#fff}
 .route-color-button[data-route-color=""]::after{content:"";position:absolute;width:21px;height:2px;background:#dc2626;left:3px;top:12px;transform:rotate(-45deg);border-radius:2px}
+.route-conducted-button{padding:7px 11px;border:2px solid #dc2626;border-radius:999px;background:#fff;color:#b91c1c;font-size:12px;font-weight:900;box-shadow:none}
+.route-conducted-button.active{background:#dc2626;color:#fff;outline:3px solid #fecaca}
+.route-conducted-button:disabled{opacity:.35;cursor:not-allowed}
+.route-conducted-badge{display:inline-flex;align-items:center;margin-left:8px;padding:3px 7px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:900;vertical-align:middle}
 .driver-grid{display:grid;grid-template-columns:1fr;gap:8px}
 .driver-editor-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc}
 .driver-name-input{grid-column:1/-1;min-width:0;font-weight:800;background:#fff}
@@ -475,6 +479,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
               <button type="button" class="route-color-button" data-route-color="blue" title="Синій" aria-label="Синій" style="background:#bfdbfe"></button>
               <button type="button" class="route-color-button" data-route-color="purple" title="Фіолетовий" aria-label="Фіолетовий" style="background:#e9d5ff"></button>
               <button type="button" class="route-color-button" data-route-color="gray" title="Сірий" aria-label="Сірий" style="background:#e2e8f0"></button>
+              <button type="button" id="toggleRouteConductedBtn" class="route-conducted-button" aria-pressed="false">✓ Проведено</button>
             </div>
             <div id="routeList" class="route-list"></div>
           </div>
@@ -1405,6 +1410,12 @@ function renderRouteColorPicker(){
     button.disabled = !currentRouteId || !routes[currentRouteId];
     button.classList.toggle("active", Boolean(currentRouteId) && button.dataset.routeColor === selectedColor);
   });
+  const conductedButton = document.getElementById("toggleRouteConductedBtn");
+  const selectedRoute = routes[currentRouteId];
+  const isConducted = Boolean(selectedRoute?.conducted);
+  conductedButton.disabled = !selectedRoute;
+  conductedButton.classList.toggle("active", isConducted);
+  conductedButton.setAttribute("aria-pressed", String(isConducted));
 }
 
 async function setCurrentRouteColor(color){
@@ -1416,6 +1427,17 @@ async function setCurrentRouteColor(color){
     history:appendHistory(route,safeColor ? "Маршрут позначено кольором" : "Кольорову позначку знято")
   });
   showNotice(safeColor ? "Колір маршруту збережено" : "Колір маршруту знято","ok");
+}
+
+async function toggleCurrentRouteConducted(){
+  if(!currentRouteId || !routes[currentRouteId]) return showNotice("Спочатку вибери маршрут","warn");
+  const route = routes[currentRouteId];
+  const conducted = !route.conducted;
+  await update(ref(db,"routes/" + currentRouteId),{
+    conducted:conducted || null,
+    history:appendHistory(route,conducted ? "Маршрут позначено як проведений" : "Позначку «Проведено» знято")
+  });
+  showNotice(conducted ? "Маршрут позначено: проведено" : "Позначку «Проведено» знято","ok");
 }
 
 function workHourRecord(dateKey, driverId){
@@ -2161,6 +2183,7 @@ document.getElementById("showArchivedRoutes").addEventListener("change", e => {
 document.querySelectorAll("#routeColorPicker .route-color-button").forEach(button => {
   button.addEventListener("click", () => setCurrentRouteColor(button.dataset.routeColor || ""));
 });
+document.getElementById("toggleRouteConductedBtn").addEventListener("click", toggleCurrentRouteConducted);
 document.getElementById("routeSearchInput").addEventListener("input", e => {
   routeSearchTerm = e.target.value.trim();
   renderCurrentRoute();
@@ -3276,7 +3299,7 @@ function renderRouteList(){
     const div = document.createElement("div");
     div.className = "route-item" + (route.id === currentRouteId ? " active" : "") + (route.archived ? " archived-route" : "");
     applyRouteCardColor(div,route);
-    div.innerHTML = `<div class="route-title">${route.name || "Без назви"}</div>
+    div.innerHTML = `<div class="route-title">${escapeHtml(route.name || "Без назви")}${route.conducted ? '<span class="route-conducted-badge">✓ Проведено</span>' : ''}</div>
       <div class="route-meta">${route.date || "—"} · ${driverNameById(route.driverId)} · Машина: ${escapeHtml(routeVehicleLabel(route))} · ${route.archived ? "Завершено · " : ""}ID: ${route.id}</div>`;
     div.onclick = ()=>{ currentRouteId = route.id; renderRouteList(); renderCurrentRoute(); };
     wrap.appendChild(div);
