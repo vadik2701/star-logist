@@ -304,16 +304,16 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .print-route,.print-hours{display:none}
 @media print{
   @page{margin:12mm}
-  body{background:#fff !important}
+  html,body{height:auto !important;min-height:0 !important;overflow:visible !important;background:#fff !important}
+  body.print-route-mode > *:not(#printRouteContent),
+  body.print-hours-mode > *:not(#printHoursContent){display:none !important}
   body *{visibility:hidden !important}
   body.print-route-mode #printRouteContent, body.print-route-mode #printRouteContent *,
   body.print-hours-mode #printHoursContent, body.print-hours-mode #printHoursContent *{visibility:visible !important}
   body.print-route-mode #printRouteContent,
   body.print-hours-mode #printHoursContent{
     display:block !important;
-    position:absolute;
-    left:0;
-    top:0;
+    position:static !important;
     width:100%;
     padding:0;
     margin:0;
