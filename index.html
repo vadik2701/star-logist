@@ -243,6 +243,21 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .order-editor footer button{flex:1;padding:12px 8px}
 .order-editor button:disabled{opacity:.5}
 .driver-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#brodyView{max-width:850px;margin:0 auto}
+#brodyView h2{margin:0}
+#brodyForm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px;margin:18px 0;padding:14px;background:#f1f5f9;border-radius:14px}
+#brodyForm label{display:grid;gap:6px;min-width:0;font-weight:600}
+#brodyForm input,#brodyForm textarea{min-width:0;font-weight:400}
+#brodyForm textarea{min-height:88px}
+#brodyForm .brody-wide{grid-column:1/-1}
+.brody-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+.brody-card{border:1px solid #d1d5db;border-left:5px solid #d97706;border-radius:12px;margin:12px 0;padding:14px;overflow-wrap:anywhere}
+.brody-card.taken{border-left-color:#2563eb}
+.brody-card.done{border-left-color:#15803d}
+.brody-card p{margin:8px 0 0;line-height:1.5;white-space:pre-wrap}
+.brody-card h3{margin:10px 0 0;font-size:18px}
+#brodyView button:disabled{opacity:.6}
+@media(max-width:600px){#brodyForm{grid-template-columns:minmax(0,1fr)}.brody-actions button{flex:auto;padding:12px 8px}}
 .logout{margin-left:auto}
 .rich-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .color-btn{width:34px;height:34px;min-width:34px;padding:0;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 5px rgba(0,0,0,.22)}
@@ -463,6 +478,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
         <button class="tab blue" id="workHoursTab">Звіт годин</button>
         <button class="tab postponed-nav" id="postponedTab">Перенесені доставки</button>
         <button class="tab secondary" id="driverTab">Водій</button>
+        <button class="tab secondary" id="brodyTab">Робота по Бродах</button>
         <button class="danger logout" id="logoutBtn">Вийти</button>
       </div>
     </div>
@@ -471,6 +487,31 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
       <div id="noticeBox"></div>
       <div class="small">Firebase підключений. Доступ розділено для диспетчера і водія.</div>
     </div>
+
+    <section id="brodyView" class="hidden" aria-labelledby="brodyTitle">
+      <div class="panel">
+        <h2 id="brodyTitle">Робота по Бродах</h2>
+        <p class="small">Спільні завдання для всіх водіїв, окремо від маршрутів.</p>
+        <form id="brodyForm" class="hidden">
+          <label>Дата<input type="date" required id="brodyDate"></label>
+          <label>Куди завезти<input id="brodyAddress" maxlength="250" placeholder="Адреса або місце (необов’язково)"></label>
+          <label class="brody-wide">Що потрібно зробити<textarea id="brodyText" required maxlength="3000" placeholder="Наприклад, забрати пральну машину зі складу й завезти до 15:00"></textarea></label>
+          <button class="primary" id="brodyAdd" type="submit">Додати завдання</button>
+        </form>
+        <div id="brodyAccess" class="hidden">
+          <p>Вибери свій профіль водія, щоб відкрити завдання.</p>
+          <button class="blue" id="brodyProfile">Перейти до вибору водія</button>
+        </div>
+        <div id="brodyFeed" class="hidden">
+          <div class="brody-actions">
+            <button id="brodyActive" class="primary">Активні</button>
+            <button id="brodyDone" class="secondary">Виконані</button>
+          </div>
+          <p id="brodyStatus" role="status"></p>
+          <div id="brodyList"></div>
+        </div>
+      </div>
+    </section>
 
     <div id="dispatcherView">
       <div class="layout">
@@ -922,7 +963,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
-import { getDatabase, runTransaction, ref, set, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
+import { getDatabase, push, runTransaction, ref, set, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
 
 const DISPATCHER_PASSWORD = "224816";
 const DRIVER_PASSWORD = "8888";
@@ -1009,7 +1050,165 @@ const loginErr = document.getElementById("loginErr");
 const logoutBtn = document.getElementById("logoutBtn");
 const noticeBox = document.getElementById("noticeBox");
 
+const brody = {
+  tasks:{}, finished:false, stop:null, ready:false, passwordsReady:false,
+  pending:new Set(), error:""
+};
+const brodyEl = key=>document.getElementById("brody"+key);
+const brodyAdmin = ()=>currentUserRole==="dispatcher";
+function canReadBrody(){
+  return brodyAdmin() || (currentUserRole==="driver" && brody.passwordsReady &&
+    !!drivers[Number(currentDriverMode)] && currentDriverCanAccess());
+}
+
+function syncBrody(){
+  const allowed = canReadBrody();
+  if(!allowed){
+    brody.stop?.();
+    brody.stop = null;
+    brody.tasks = {};
+    brody.ready = false;
+    brody.error = "";
+  }else if(!brody.stop){
+    brody.error = "";
+    brody.stop = onValue(ref(db,"brodyTasks"),snap=>{
+      brody.tasks = snap.val() || {};
+      brody.ready = true;
+      renderBrody();
+    },()=>{
+      brody.stop = null;
+      brody.ready = false;
+      brody.tasks = {};
+      brody.error = "Не вдалося завантажити завдання. Відкрий вкладку повторно.";
+      renderBrody();
+    });
+  }
+  renderBrody();
+}
+
+function renderBrody(){
+  const admin = brodyAdmin();
+  const allowed = canReadBrody();
+  brodyEl("Form").classList.toggle("hidden",!admin);
+  brodyEl("Access").classList.toggle("hidden",allowed);
+  brodyEl("Feed").classList.toggle("hidden",!allowed);
+  const list = brodyEl("List");
+  list.replaceChildren();
+  const entries = allowed ? Object.entries(brody.tasks).filter(([,t])=>t && !t.cancelled) : [];
+  const active = entries.filter(([,t])=>!t.doneAt).length;
+  brodyEl("Tab").textContent = "Робота по Бродах"+(active ? " ("+active+")" : "");
+  if(!allowed) return;
+  brodyEl("Active").textContent = "Активні ("+active+")";
+  brodyEl("Done").textContent = "Виконані ("+(entries.length-active)+")";
+  for(const key of ["Active","Done"]){
+    const selected = (key==="Done")===brody.finished;
+    brodyEl(key).className = selected ? "primary" : "secondary";
+    brodyEl(key).setAttribute("aria-pressed",String(selected));
+  }
+  const shown = entries.filter(([,t])=>!!t.doneAt===brody.finished)
+    .sort(([,a],[,b])=>brody.finished ? b.doneAt-a.doneAt :
+      a.date.localeCompare(b.date) || a.createdAt-b.createdAt);
+  brodyEl("Status").textContent = brody.error || (!brody.ready ? "Завантаження…" :
+    !shown.length ? (brody.finished ? "Виконаних завдань ще немає." : "Активних завдань немає.") : "");
+  for(const [id,t] of shown){
+    const card = document.createElement("article");
+    const taken = t.driverId!=null;
+    const mine = !admin && taken && String(t.driverId)===String(currentDriverMode);
+    card.className = "brody-card"+(t.doneAt ? " done" : taken ? " taken" : "");
+    const state = t.doneAt ? "Виконано · "+formatHistoryTime(t.doneAt) : taken ? "У роботі" : "Вільне";
+    const meta = document.createElement("strong");
+    meta.textContent = [t.date.split("-").reverse().join("."),state,t.driverName].filter(Boolean).join(" · ");
+    card.append(meta);
+    if(t.address){
+      const address = document.createElement("h3");
+      address.textContent = t.address;
+      card.append(address);
+    }
+    const body = document.createElement("p");
+    body.textContent = t.text;
+    card.append(body);
+    const actions = document.createElement("div");
+    actions.className = "brody-actions";
+    function action(label,kind,cls){
+      const btn = document.createElement("button");
+      btn.textContent = label;
+      btn.className = cls;
+      btn.disabled = brody.pending.has(id);
+      btn.onclick = ()=>changeBrody(id,t,kind);
+      actions.append(btn);
+    }
+    if(t.doneAt){
+      if(admin) action("Повернути в активні","release","secondary");
+    }else{
+      if(!taken && !admin) action("Взяти в роботу","take","blue");
+      if(mine || admin) action("Виконано","finish","green");
+      if(taken && (mine || admin)) action("Звільнити завдання","release","secondary");
+      if(admin) action("Скасувати завдання","cancel","danger");
+    }
+    if(actions.childElementCount) card.append(actions);
+    list.append(card);
+  }
+}
+
+async function changeBrody(id,previous,kind){
+  if(!canReadBrody() || brody.pending.has(id)) return;
+  const admin = brodyAdmin();
+  const driver = String(currentDriverMode);
+  if(kind==="cancel" && (!admin || !confirm("Скасувати це завдання для всіх водіїв?"))) return;
+  brody.pending.add(id);
+  brody.error = "";
+  renderBrody();
+  try{
+    const result = await runTransaction(ref(db,"brodyTasks/"+id),task=>{
+      if(!task || task.cancelled || (task.version||0)!==(previous.version||0)) return;
+      const next = {...task,version:(task.version||0)+1};
+      const mine = !admin && task.driverId===driver;
+      if(kind==="take" && !admin && task.driverId==null && !task.doneAt)
+        return {...next,driverId:driver,driverName:driverNameById(driver)};
+      if(kind==="finish" && !task.doneAt && (mine || admin))
+        return {...next,doneAt:Date.now()};
+      if(kind==="release" && (admin || (mine && !task.doneAt)))
+        return {...next,driverId:null,driverName:null,doneAt:null};
+      if(kind==="cancel" && admin && !task.doneAt) return {...next,cancelled:true};
+    },{applyLocally:false});
+    if(!result.committed) brody.error = "Завдання вже змінилося. Перевір його стан.";
+  }catch{
+    brody.error = "Не вдалося змінити завдання. Спробуй ще раз.";
+  }finally{
+    brody.pending.delete(id);
+    renderBrody();
+  }
+}
+
+brodyEl("Form").onsubmit = async event=>{
+  event.preventDefault();
+  if(!brodyAdmin() || brodyEl("Add").disabled) return;
+  const text = brodyEl("Text").value.trim();
+  if(!text) return brodyEl("Text").focus();
+  const item = {text,address:brodyEl("Address").value.trim(),date:brodyEl("Date").value,createdAt:Date.now()};
+  const controls = [...event.target.elements];
+  controls.forEach(el=>el.disabled=true);
+  brody.error = "";
+  try{
+    await set(push(ref(db,"brodyTasks")),item);
+    brodyEl("Text").value = brodyEl("Address").value = "";
+    brody.finished = false;
+    showNotice("Завдання додано");
+  }catch{
+    brody.error = "Не вдалося додати завдання. Перевір підключення та доступ до бази.";
+  }finally{
+    controls.forEach(el=>el.disabled=false);
+    renderBrody();
+  }
+};
+brodyEl("Tab").onclick = ()=>setMode("brody");
+brodyEl("Profile").onclick = ()=>{setMode("driver");document.getElementById("driverModeSelect").focus()};
+brodyEl("Active").onclick = ()=>{brody.finished=false;renderBrody()};
+brodyEl("Done").onclick = ()=>{brody.finished=true;renderBrody()};
+
+
 function applyRole(){
+  syncBrody();
   const isDriver = currentUserRole === "driver";
   document.getElementById("dispatcherTab").classList.toggle("hidden", isDriver);
   document.getElementById("workHoursTab").classList.toggle("hidden", isDriver);
@@ -1104,6 +1303,7 @@ function applyDriverAccessVisibility(){
 }
 
 function renderDriverAccess(){
+  syncBrody();
   const status = document.getElementById("driverAccessStatus");
   const input = document.getElementById("driverPersonalPassword");
   const unlockButton = document.getElementById("driverUnlockBtn");
@@ -1182,6 +1382,7 @@ async function resetDriverPassword(driverId){
 function listenDriverPasswords(){
   onValue(ref(db,"settings/driverPasswords"), snap => {
     const value = snap.val();
+    brody.passwordsReady = true;
     driverPasswords = value && typeof value === "object" ? value : {};
     renderDriversEditor();
     renderDriverAccess();
@@ -1189,7 +1390,13 @@ function listenDriverPasswords(){
 }
 
 function setMode(mode){
-  if(currentUserRole === "driver") mode = "driver";
+  if(currentUserRole === "driver" && mode!=="brody") mode = "driver";
+  brodyEl("View").classList.toggle("hidden",mode!=="brody");
+  brodyEl("Tab").className = mode==="brody" ? "tab primary active" : "tab secondary";
+  if(mode==="brody"){
+    if(!brodyEl("Date").value) brodyEl("Date").value = localDateKey();
+    syncBrody();
+  }
   document.getElementById("dispatcherView").classList.toggle("hidden", mode !== "dispatcher");
   document.getElementById("driverView").classList.toggle("hidden", mode !== "driver");
   document.getElementById("deliveriesView").classList.toggle("hidden", mode !== "deliveries");
@@ -1365,6 +1572,7 @@ function listenDrivers(){
   onValue(ref(db, "settings/drivers"), snap => {
     const value = snap.val();
     drivers = Array.isArray(value) && value.length ? value : [...defaultDrivers];
+    syncBrody();
     renderDriversEditor();
     renderDriverSelects();
     renderRouteList();
