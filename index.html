@@ -3292,7 +3292,7 @@ const outlets = {
   "Львів 2":"Львів, Богдана Хмельницького, 176",
   "Золочів":"Золочів, Романа Шухевича, 5",
   "Шептицький":"Шептицький, вул. Богдана Хмельницького, 63 Г, Львівська область, 80100",
-  "Луцьк":"Луцьк, Генерала Шухевича, 3",
+  "Луцьк":"Луцьк, Генерала Шухевича, 1а",
   "Рівне":"Бармаки, Бурштиновий масив, 39, Рівне, Рівненська область, 35372",
   "Тернопіль":"Шляхтинці, вул. Львівська, 1, буд. 6, Тернопільська область, 46000",
   "Хмельницький":"Хмельницький, Болбочана, 3/1"
@@ -3323,6 +3323,7 @@ function kmLabel(value){
 }
 
 const shopMaps = new Map([
+  ["Луцьк","https://maps.app.goo.gl/3jRtw6DgbA5vNtSE9?g_st=ic"],
   ["Рівне","https://maps.app.goo.gl/g6GTWL6UtH9urya46?g_st=ic"],
   ["Тернопіль","https://maps.app.goo.gl/wRCaS1DPL8fFZ7s26"],
   ["Шептицький","https://maps.app.goo.gl/Ef8dYGJXsy4ZGH1T7"]
@@ -3379,7 +3380,6 @@ const fixedLocations = {
   [outlets["Львів 1"]]:[24.0197645,49.8041417],
   [outlets["Львів 2"]]:[24.0516109,49.861805],
   [outlets["Золочів"]]:[24.8980479,49.8089531],
-  [outlets["Луцьк"]]:[25.3414778,50.7554815],
   [outlets["Хмельницький"]]:[26.9901356,49.4051561]
 };
 
@@ -3390,6 +3390,7 @@ async function mapJson(url){
 }
 
 const outletSearch = new Map([
+  [outlets["Луцьк"], ["Луцьк","Генерала Шухевича","1а"]],
   [outlets["Тернопіль"], ["Шляхтинці","Львівська","1 буд 6"]],
   [outlets["Рівне"], ["Бармаки","Бурштиновий масив","39"]],
   [outlets["Шептицький"], ["Шептицький","Богдана Хмельницького","63 Г"]]
@@ -3536,7 +3537,9 @@ function editTrip(routeId){
       const address = document.createElement("input");
       address.placeholder = "Місто, вулиця, будинок";
       address.setAttribute("aria-label","Адреса · "+s.name);
-      address.value = fields.get(key) ?? ((isShop ? prev.pins?.[s.name] : "") || s.address);
+      const savedPin = isShop ? prev.pins?.[s.name] : "";
+      const oldDefault = s.name === "Луцьк" && savedPin === "Луцьк, Генерала Шухевича, 3";
+      address.value = fields.get(key) ?? (oldDefault ? s.address : savedPin || s.address);
       address.readOnly = i===stops.length-2;
       address.oninput = ()=>{fields.set(key,address.value);invalidate()};
       const km = document.createElement("input");
