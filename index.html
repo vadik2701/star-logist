@@ -3291,10 +3291,10 @@ const outlets = {
   "Львів 1":"Львів, Стрийська, 45",
   "Львів 2":"Львів, Богдана Хмельницького, 176",
   "Золочів":"Золочів, Романа Шухевича, 5",
-  "Шептицький":"Шептицький, Богдана Хмельницького, 63 Г",
+  "Шептицький":"Шептицький, вул. Богдана Хмельницького, 63 Г, Львівська область, 80100",
   "Луцьк":"Луцьк, Генерала Шухевича, 3",
-  "Рівне":"Рівне, Бурштинський масив, 39",
-  "Тернопіль":"Шляхтинці, Львівська, 1",
+  "Рівне":"Бармаки, Бурштиновий масив, 39, Рівне, Рівненська область, 35372",
+  "Тернопіль":"Шляхтинці, вул. Львівська, 1, буд. 6, Тернопільська область, 46000",
   "Хмельницький":"Хмельницький, Болбочана, 3/1"
 };
 
@@ -3371,22 +3371,29 @@ async function mapJson(url){
   return response.json();
 }
 
+const outletSearch = new Map([
+  [outlets["Тернопіль"], ["Шляхтинці","Львівська","1 буд 6"]],
+  [outlets["Рівне"], ["Бармаки","Бурштиновий масив","39"]],
+  [outlets["Шептицький"], ["Шептицький","Богдана Хмельницького","63 Г"]]
+]);
+
 async function locateStop(value){
   const pair = value.match(/^(\d{2}\.\d+)\s*,\s*(\d{2}\.\d+)$/);
   if(pair && +pair[1]>=44 && +pair[1]<53 && +pair[2]>=22 && +pair[2]<41)
     return [+pair[2],+pair[1]];
   if(Object.hasOwn(fixedLocations,value)) return fixedLocations[value];
-  const parts = value.split(",").map(s=>s.trim());
-  if(parts.length !== 3 || !parts.every(Boolean) || /[^а-яіїєґ'’ .–\d/-]/iu.test(value) ||
-     !/^\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?$/iu.test(parts[2]) || /\d{5}/.test(value))
+  const parts = outletSearch.get(value) || value.split(",").map(s=>s.trim());
+  if(!outletSearch.has(value) && (parts.length !== 3 || !parts.every(Boolean) || /[^а-яіїєґ'’ .–\d/-]/iu.test(value) ||
+     !/^\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?$/iu.test(parts[2]) || /\d{5}/.test(value)))
     throw Error("Вкажіть місто, вулицю, будинок або координати (широта, довгота).");
   const norm = s => String(s||"").toLowerCase().replace(/вулиця|вул\.|[\s’'–-]/g,"");
   const [town,street,house] = parts.map(norm);
+  const numbers = value === outlets["Тернопіль"] ? [house,"1буд.6"] : [house];
   if(!town || !street || /\d/.test(town) || /\d{4}/.test(street))
     throw Error("Перевірте місто та вулицю.");
   const data = await mapJson("https://photon.komoot.io/api/?limit=8&q="+encodeURIComponent(parts.join(" ")));
   const hit = data.features.find(({properties:p}) =>
-    p.countrycode === "UA" && norm(p.city)===town && norm(p.street)===street && norm(p.housenumber)===house);
+    p.countrycode === "UA" && norm(p.city)===town && norm(p.street)===street && numbers.includes(norm(p.housenumber)));
   if(!hit) throw Error("Будинок не знайдено. Уточніть адресу або введіть координати.");
   return hit.geometry.coordinates;
 }
@@ -3493,6 +3500,12 @@ function editTrip(routeId){
       }
       line.append(label);
       const isShop = i<shops.length;
+      if(isShop && outletSearch.has(s.address)){
+        const hint = document.createElement("small");
+        hint.style.display = "block";
+        hint.textContent = s.address+" · Якщо будинок не знайдено, вставте координати замість адреси.";
+        label.append(hint);
+      }
       if(isShop){
         const remove = document.createElement("button");
         remove.textContent = "Прибрати";
