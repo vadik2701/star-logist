@@ -230,14 +230,6 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .point{font-size:24px;font-weight:700;margin-bottom:8px}
 .firm-badge{display:inline-block;background:#16a34a;color:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:14px;margin-bottom:10px}
 @media print{.order-button{display:none}}
-.trip-panel:not(:empty){padding:12px;background:#eff6ff;border-radius:14px;margin-bottom:12px;line-height:1.65;overflow-wrap:anywhere}
-.trip-editor .stops>div{display:grid;grid-template-columns:minmax(0,1fr) 88px;gap:6px;margin:12px 0;align-items:center}
-.trip-editor .stops button{padding:6px;font-size:13px}
-.trip-editor .tasks label{display:block;padding:8px;overflow-wrap:anywhere}
-.trip-editor input[type=checkbox]{width:20px;height:20px}
-.trip-editor summary{cursor:pointer;color:#1d4ed8;font-weight:bold}
-.trip-editor [role=status]{font-weight:bold;overflow-wrap:anywhere}
-.trip-editor input,.trip-editor select{width:100%;min-width:0;padding:10px 6px}
 .order-button{margin-bottom:12px}
 .order-editor{width:min(92vw,520px);border:0;border-radius:18px;padding:16px;color:#172033}
 .order-editor::backdrop{background:#10182899}
@@ -3304,7 +3296,6 @@ async function deletePoint(routeId, pointId){
   await update(ref(db, "routes/" + routeId), { points, history: appendHistory(route, "Видалено точку") });
 }
 
-const depot = "Броди, вул. Йозефа Рота, 50";
 const outlets = {
   "Львів 1":"Львів, Стрийська, 45",
   "Львів 2":"Львів, Богдана Хмельницького, 176",
@@ -3412,137 +3403,9 @@ function setupShopChoice(){
   return {reset:close};
 }
 
-const shopMaps = new Map([
-  ["Луцьк","https://maps.app.goo.gl/3jRtw6DgbA5vNtSE9?g_st=ic"],
-  ["Рівне","https://maps.app.goo.gl/g6GTWL6UtH9urya46?g_st=ic"],
-  ["Тернопіль","https://maps.app.goo.gl/wRCaS1DPL8fFZ7s26"],
-  ["Шептицький","https://maps.app.goo.gl/Ef8dYGJXsy4ZGH1T7"]
-]);
-
-function appendShopMap(parent,name){
-  if(!shopMaps.has(name)) return;
-  const link = document.createElement("a");
-  link.href = shopMaps.get(name);
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.textContent = name+" · Google Maps";
-  link.style.display = "block";
-  parent.append(link);
-}
-
-function tripPanel(wrap, routeId, dispatcher){
-  const route = routes[routeId];
-  const trip = routeTrip(route);
-  const box = document.createElement("section");
-  box.className = "trip-panel";
-  wrap.append(box);
-  if(dispatcher){
-    const button = document.createElement("button");
-    button.className = "blue";
-    button.textContent = "Магазини";
-    button.onclick = () => editTrip(routeId);
-    box.append(button);
-  }
-  if(!trip) return [];
-  const shops = trip.shops || [];
-  const labels = route.points.map(p=>p.storeTask && shops.length ? "Завезти в магазин · "+shops[0] : "");
-  const info = document.createElement("div");
-  info.textContent = ["Склад у Бродах", ...shops, trip.manual, "Доставки", "Склад"].filter(Boolean).join(" → ");
-  box.append(info);
-  shops.forEach(name=>appendShopMap(box,name));
-  return labels;
-}
-
-function editTrip(routeId){
-  const route = routes[routeId];
-  const prev = routeTrip(route) || {};
-  let shops = [...(prev.shops || [])];
-  const dialog = document.createElement("dialog");
-  dialog.className = "order-editor trip-editor";
-  dialog.innerHTML = `
-    <h3>Магазини</h3>
-    <p>Склад · ${depot}</p>
-    <select aria-label="Додати магазин"><option value="">Вручну · одразу до доставки</option>
-      ${Object.entries(outlets).map(([name,address])=>`<option value="${name}">${name} — ${address}</option>`).join("")}
-    </select>
-    <input placeholder="Своя назва (без заїзду в магазин)" maxlength="80">
-
-    <details><summary>Завезти в перший вибраний магазин без окремої адреси</summary>
-    <div class="tasks"></div></details>
-    <div class="stops"></div>
-    <p role="status"></p>
-    <footer><button class="secondary">Скасувати</button><button class="green">Зберегти</button></footer>`;
-  const select = dialog.querySelector("select");
-  const manual = dialog.querySelector("input");
-  const list = dialog.querySelector(".stops");
-  const status = dialog.querySelector("[role=status]");
-  const [cancel,save] = dialog.querySelectorAll("button");
-  const tasks = new Set(route.points.filter(p=>p.storeTask).map(p=>p.id));
-  const details = dialog.querySelector("details");
-  route.points.forEach((p,i)=>{
-    const label = document.createElement("label");
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.checked = tasks.has(p.id);
-    check.onchange = ()=>{
-      if(check.checked) tasks.add(p.id);
-      else tasks.delete(p.id);
-      draw();
-    };
-    label.append(check,document.createTextNode(" "+(i+1)+". "+p.rawText));
-    details.querySelector(".tasks").append(label);
-  });
-  manual.value = prev.manual || "";
-  function draw(){
-    manual.style.display = shops.length ? "none" : "block";
-    details.hidden = !shops.length;
-    details.querySelector("summary").textContent = "Завезти в магазин · "+(shops[0] || "")+" ("+tasks.size+")";
-    select.options[0].textContent = shops.length ? "Додати магазин…" : "Вручну · одразу до доставки";
-    select.value = "";
-    list.replaceChildren();
-    shops.forEach((name,i)=>{
-      const line = document.createElement("div");
-      const label = document.createElement("span");
-      label.textContent = name+" · "+outlets[name];
-      appendShopMap(label,name);
-      const remove = document.createElement("button");
-      remove.className = "secondary";
-      remove.textContent = "Прибрати";
-      remove.onclick = ()=>{shops.splice(i,1);draw()};
-      line.append(label,remove);
-      list.append(line);
-    });
-  }
-  select.onchange = ()=>{
-    if(select.value && !shops.includes(select.value)) shops.push(select.value);
-    draw();
-  };
-  cancel.onclick = ()=>dialog.close();
-  dialog.oncancel = e=>{if(save.disabled)e.preventDefault()};
-  dialog.onclose = ()=>dialog.remove();
-  save.onclick = async ()=>{
-    list.inert = details.inert = select.disabled = manual.disabled = save.disabled = cancel.disabled = true;
-    try{
-      const result = await runTransaction(ref(db,"routes/"+routeId), live=>{
-        if(live?.points?.length!==route.points.length ||
-           JSON.stringify(live.trip)!==JSON.stringify(route.trip) ||
-           live.points.some((p,i)=>p.id!==route.points[i].id || p.storeTask!==route.points[i].storeTask)) return;
-        const points = live.points.map(p=>({...p,storeTask:!!shops.length && tasks.has(p.id)}));
-        const trip = {...live.trip,shops,direct:!shops.length,manual:shops.length ? "" : manual.value.trim()};
-        return {...live,points,trip};
-      },{applyLocally:false});
-      if(!result.committed) return status.textContent="Маршрут змінився. Відкрийте його повторно.";
-      dialog.close();
-      showNotice("Магазини збережено");
-    }catch{
-      status.textContent="Не вдалося зберегти. Спробуйте ще раз.";
-    }finally{
-      list.inert = details.inert = select.disabled = manual.disabled = save.disabled = cancel.disabled = false;
-    }
-  };
-  draw();
-  document.body.append(dialog);
-  dialog.showModal();
+function storeTaskLabels(route){
+  const shop = routeTrip(route)?.shops?.[0];
+  return route.points.map(point=>point.storeTask && shop ? "Завезти в магазин · "+shop : "");
 }
 
 function addOrderButton(wrap, routeId){
@@ -3701,7 +3564,7 @@ function renderCurrentRoute(){
   const tbody = document.createElement("tbody");
   const search = searchableText(routeSearchTerm);
   wrap.innerHTML = "";
-  const storeTasks = tripPanel(wrap,currentRouteId,true);
+  const storeTasks = storeTaskLabels(route);
 
   points.forEach((point,index) => {
     const isMatch = search && searchableText(`${point.pointLabel || ""} ${point.shop || ""} ${point.rawText || ""} ${point.status || ""}`).includes(search);
@@ -3850,7 +3713,7 @@ function renderDriverCurrentRoute(){
     return;
   }
   wrap.innerHTML = "";
-  const storeTasks = tripPanel(wrap,selectedDriverRouteId,false);
+  const storeTasks = storeTaskLabels(route);
   addOrderButton(wrap, selectedDriverRouteId);
   points.forEach((point,index) => {
     const card = document.createElement("div");
