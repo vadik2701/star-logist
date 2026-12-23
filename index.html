@@ -222,6 +222,15 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .point{font-size:24px;font-weight:700;margin-bottom:8px}
 .firm-badge{display:inline-block;background:#16a34a;color:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:14px;margin-bottom:10px}
 @media print{.order-button{display:none}}
+.trip-panel:not(:empty){padding:12px;background:#eff6ff;border-radius:14px;margin-bottom:12px;line-height:1.65;overflow-wrap:anywhere}
+.trip-editor .stops>div{display:grid;grid-template-columns:minmax(0,1fr) 88px;gap:6px;margin:12px 0;align-items:center}
+.trip-editor .stops input:first-of-type{grid-column:1}
+.trip-editor .stops button{padding:6px;font-size:13px}
+.trip-editor .tasks label{display:block;padding:8px;overflow-wrap:anywhere}
+.trip-editor input[type=checkbox]{width:20px;height:20px}
+.trip-editor summary{cursor:pointer;color:#1d4ed8;font-weight:bold}
+.trip-editor [role=status]{font-weight:bold}
+.trip-editor input,.trip-editor select{width:100%;min-width:0;padding:10px 6px}
 .order-button{margin-bottom:12px}
 .order-editor{width:min(92vw,520px);border:0;border-radius:18px;padding:16px;color:#172033}
 .order-editor::backdrop{background:#10182899}
@@ -2735,6 +2744,7 @@ document.getElementById("savePointEditBtn").addEventListener("click", () => {
   if(!text) return showNotice("Текст доставки не може бути порожній","warn");
   updatePoint(editingPoint.routeId, editingPoint.pointId, {
     rawText: text,
+    tripAddress:null,
     rawHtml: sanitizeRichHtml(editor.innerHTML)
   });
   closePointEditor();
@@ -3276,6 +3286,325 @@ async function deletePoint(routeId, pointId){
   await update(ref(db, "routes/" + routeId), { points, history: appendHistory(route, "Видалено точку") });
 }
 
+const depot = "Броди, вул. Йозефа Рота, 50";
+const outlets = {
+  "Львів 1":"Львів, Стрийська, 45",
+  "Львів 2":"Львів, Богдана Хмельницького, 176",
+  "Золочів":"Золочів, Романа Шухевича, 5",
+  "Шептицький":"Шептицький, Богдана Хмельницького, 63 Г",
+  "Луцьк":"Луцьк, Генерала Шухевича, 3",
+  "Рівне":"Рівне, Бурштинський масив, 39",
+  "Тернопіль":"Шляхтинці, Львівська, 1",
+  "Хмельницький":"Хмельницький, Болбочана, 3/1"
+};
+
+function suggestedAddress(text){
+  const lines = String(text || "").split(/\r?\n/);
+  const line = lines.find(l => /^\s*адреса\s*[:–-]/iu.test(l)) ||
+    lines.find(l => /(?:вул\.|вулиця|проспект|площа|провулок)/iu.test(l));
+  return (line || "").replace(/^\s*адреса\s*[:–-]\s*/iu,"")
+    .split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;)/iu)[0].trim();
+}
+
+function tripStops(route, shops){
+  return [
+    {name:"Склад",address:depot},
+    ...shops.map(name => ({name,address:outlets[name]})),
+    ...route.points.filter(p=>!p.storeTask).map((p,i) => ({
+      name:"Точка "+(i+1), id:p.id,
+      address:p.tripAddress ?? suggestedAddress(p.rawText)
+    })),
+    {name:"Повернення на склад",address:depot}
+  ];
+}
+
+function kmLabel(value){
+  return value.toLocaleString("uk-UA",{maximumFractionDigits:1})+" км";
+}
+
+function tripPanel(wrap, routeId, dispatcher){
+  const route = routes[routeId];
+  const trip = route.trip;
+  const box = document.createElement("section");
+  box.className = "trip-panel";
+  wrap.append(box);
+  if(dispatcher){
+    const button = document.createElement("button");
+    button.className = "blue";
+    button.textContent = "Магазини та кілометраж";
+    button.onclick = () => editTrip(routeId);
+    box.append(button);
+  }
+  if(!trip) return [];
+  const shops = trip.shops || [];
+  const stops = tripStops(route,shops);
+  const labels = route.points.map(p=>p.storeTask ? "Завезти в магазин · "+shops[0] : "");
+  const info = document.createElement("div");
+  info.textContent = ["Склад у Бродах", ...shops, trip.manual, "Доставки", "Склад"].filter(Boolean).join(" → ");
+  box.append(info);
+  if(!trip.legs || trip.legs.length !== stops.length-1 ||
+      stops.some((s,i) => s.address !== trip.addresses?.[i] || (s.id ?? "") !== trip.ids?.[i])){
+    box.append("Маршрут змінився. Потрібно оновити кілометраж.");
+    return labels;
+  }
+  const summary = document.createElement("strong");
+  summary.textContent = [...shops.map((s,i)=>s+" · "+kmLabel(trip.legs[i])),
+    "Назад до складу · "+kmLabel(trip.legs.at(-1)),
+    "Разом · "+kmLabel(trip.legs.reduce((a,b)=>a+b,0))].join("  |  ");
+  box.append(summary);
+  let leg = shops.length;
+  return labels.map(label=>label || kmLabel(trip.legs[leg++]));
+}
+
+const fixedLocations = {
+  [depot]:[25.130107,50.0737197],
+  [outlets["Львів 1"]]:[24.0197645,49.8041417],
+  [outlets["Львів 2"]]:[24.0516109,49.861805],
+  [outlets["Золочів"]]:[24.8980479,49.8089531],
+  [outlets["Луцьк"]]:[25.3414778,50.7554815],
+  [outlets["Хмельницький"]]:[26.9901356,49.4051561]
+};
+
+async function mapJson(url){
+  const response = await fetch(url,{signal:AbortSignal.timeout(15000),referrerPolicy:"no-referrer"});
+  if(!response.ok) throw Error("Картографічний сервіс недоступний. Повторіть пізніше або введіть км вручну.");
+  return response.json();
+}
+
+async function locateStop(value){
+  const pair = value.match(/^(\d{2}\.\d+)\s*,\s*(\d{2}\.\d+)$/);
+  if(pair && +pair[1]>=44 && +pair[1]<53 && +pair[2]>=22 && +pair[2]<41)
+    return [+pair[2],+pair[1]];
+  if(Object.hasOwn(fixedLocations,value)) return fixedLocations[value];
+  const parts = value.split(",").map(s=>s.trim());
+  if(parts.length !== 3 || !parts.every(Boolean) || /[^а-яіїєґ'’ .–\d/-]/iu.test(value) ||
+     !/^\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?$/iu.test(parts[2]) || /\d{5}/.test(value))
+    throw Error("Вкажіть місто, вулицю, будинок або координати (широта, довгота).");
+  const norm = s => String(s||"").toLowerCase().replace(/вулиця|вул\.|[\s’'–-]/g,"");
+  const [town,street,house] = parts.map(norm);
+  if(!town || !street || /\d/.test(town) || /\d{4}/.test(street))
+    throw Error("Перевірте місто та вулицю.");
+  const data = await mapJson("https://photon.komoot.io/api/?limit=8&q="+encodeURIComponent(parts.join(" ")));
+  const hit = data.features.find(({properties:p}) =>
+    p.countrycode === "UA" && norm(p.city)===town && norm(p.street)===street && norm(p.housenumber)===house);
+  if(!hit) throw Error("Будинок не знайдено. Уточніть адресу або введіть координати.");
+  return hit.geometry.coordinates;
+}
+
+async function roadLegs(coords){
+  const legs = [];
+  for(let start=0; start<coords.length-1; start+=20){
+    const batch = coords.slice(start,start+21);
+    const path = batch.map(c=>c.join(",")).join(";");
+    const data = await mapJson("https://router.project-osrm.org/route/v1/driving/"+path+"?overview=false&steps=false");
+    const result = data.routes?.[0]?.legs;
+    if(result?.length !== batch.length-1 || data.waypoints.some(w=>w.distance>1000))
+      throw Error("Не знайдено дорогу біля точки. Перевірте координати.");
+    legs.push(...result.map(l=>l.distance/1000));
+    if(start+21<coords.length) await new Promise(resolve=>setTimeout(resolve,1100));
+  }
+  return legs;
+}
+
+function editTrip(routeId){
+  const route = routes[routeId];
+  const prev = route.trip || {};
+  let shops = [...(prev.shops || [])];
+  const dialog = document.createElement("dialog");
+  dialog.className = "order-editor trip-editor";
+  dialog.innerHTML = `
+    <h3>Магазини та кілометраж</h3>
+    <p>Склад · ${depot}</p>
+    <select aria-label="Додати магазин"><option value="">Вручну · одразу до доставки</option>
+      ${Object.entries(outlets).map(([name,address])=>`<option value="${name}">${name} — ${address}</option>`).join("")}
+    </select>
+    <input placeholder="Своя назва (без заїзду в магазин)" maxlength="80">
+    <p>Виберіть магазини в порядку заїзду. Ручна назва не додає зупинки.</p>
+    <details><summary>Завезти в перший вибраний магазин без окремої адреси</summary>
+    <div class="tasks"></div></details>
+    <p>Відстань від попередньої зупинки, км</p>
+    <div class="stops"></div>
+    <p>Перевірте адреси перед розрахунком. Лише місто, вулиця, будинок або координати (широта, довгота). Без імен та телефонів.</p>
+    <small>Адреси обробляє Photon (Komoot), координати — OSRM. Легковий профіль · © OpenStreetMap contributors</small>
+    <p role="status"></p>
+    <button class="blue">Розрахувати км</button>
+    <footer><button class="secondary">Скасувати</button><button class="green">Зберегти</button></footer>`;
+  const select = dialog.querySelector("select");
+  const manual = dialog.querySelector("input");
+  const list = dialog.querySelector(".stops");
+  const status = dialog.querySelector("[role=status]");
+  const [calc,cancel,save] = dialog.querySelectorAll("button");
+  const fields = new Map();
+  const tasks = new Set(route.points.filter(p=>p.storeTask).map(p=>p.id));
+  const details = dialog.querySelector("details");
+  route.points.forEach((p,i)=>{
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = tasks.has(p.id);
+    check.onchange = ()=>{
+      if(check.checked) tasks.add(p.id);
+      else tasks.delete(p.id);
+      draw();
+    };
+    label.append(check,document.createTextNode(" "+(i+1)+". "+p.rawText));
+    details.querySelector(".tasks").append(label);
+  });
+  let rows, coords, busy = false;
+  manual.value = prev.manual || "";
+  function lock(flag){
+    busy = flag;
+    details.inert = flag;
+    list.inert = select.disabled = manual.disabled = calc.disabled = save.disabled = cancel.disabled = flag;
+  }
+  function total(){
+    const filled = rows.every(r=>r.km.value!=="" && r.km.validity.valid);
+    status.textContent = filled ? "Разом із поверненням · "+kmLabel(rows.reduce((n,r)=>n+Number(r.km.value),0)) : "";
+  }
+  function invalidate(){
+    coords = null;
+    rows.forEach(r=>r.km.value="");
+    total();
+  }
+  function draw(initial=false){
+    manual.hidden = !!shops.length;
+    manual.style.display = shops.length ? "none" : "block";
+    select.options[0].textContent = shops.length ? "Додати магазин…" : "Вручну · одразу до доставки";
+    select.value = "";
+    list.replaceChildren();
+    coords = null;
+    details.hidden = !shops.length;
+    details.querySelector("summary").textContent = "Завезти в магазин без адреси · "+shops[0]+" ("+tasks.size+")";
+    const points = route.points.map(p=>({...p,storeTask:shops.length>0 && tasks.has(p.id)}));
+    const stops = tripStops({points},shops);
+    if(shops.length && !initial && points.some(p=>!p.storeTask && !suggestedAddress(p.rawText) && !p.tripAddress)) details.open = true;
+    const valid = initial && prev.legs?.length===stops.length-1 &&
+      stops.every((s,i)=>prev.addresses[i]===s.address && prev.ids[i]===(s.id??""));
+    if(valid) coords = prev.coords;
+    rows = stops.slice(1).map((s,i)=>{
+      const line = document.createElement("div");
+      const label = document.createElement("strong");
+      label.textContent = s.name;
+      if(s.id != null){
+        const note = document.createElement("small");
+        note.textContent = route.points.find(p=>p.id===s.id)?.rawText?.slice(0,110) || "";
+        note.style.display = "block";
+        label.append(note);
+      }
+      line.append(label);
+      const isShop = i<shops.length;
+      if(isShop){
+        const remove = document.createElement("button");
+        remove.textContent = "Прибрати";
+        remove.className = "secondary";
+        remove.onclick = ()=>{shops.splice(i,1);draw()};
+        line.append(remove);
+      }
+      const key = s.id ?? s.name;
+      const address = document.createElement("input");
+      address.placeholder = "Місто, вулиця, будинок";
+      address.setAttribute("aria-label","Адреса · "+s.name);
+      address.value = fields.get(key) ?? ((isShop ? prev.pins?.[s.name] : "") || s.address);
+      address.readOnly = i===stops.length-2;
+      address.oninput = ()=>{fields.set(key,address.value);invalidate()};
+      const km = document.createElement("input");
+      km.type="number"; km.step="any"; km.min="0"; km.placeholder="км";
+      km.setAttribute("aria-label","Від попередньої зупинки, км");
+      if(valid) km.value = prev.legs[i];
+      km.oninput = ()=>{coords=null;total()};
+      line.append(address,km);
+      list.append(line);
+      return {s,address,km};
+    });
+    total();
+  }
+  select.onchange = ()=>{
+    if(select.value && !shops.includes(select.value)) shops.push(select.value);
+    draw();
+  };
+  calc.onclick = async ()=>{
+    lock(true);
+    coords = null;
+    const cache = new Map(Object.entries(fixedLocations));
+    const locations = [fixedLocations[depot]];
+    let current;
+    try{
+      for(const row of rows){
+        current = row;
+        status.textContent = "Перевірка · "+row.s.name;
+        const value = row.address.value.trim();
+        if(!cache.has(value)){
+          cache.set(value,await locateStop(value));
+          await new Promise(resolve=>setTimeout(resolve,1050));
+        }
+        locations.push(cache.get(value));
+      }
+      current = null;
+      status.textContent = "Розрахунок відстаней…";
+      const legs = await roadLegs(locations);
+      rows.forEach((r,i)=>r.km.value=legs[i]);
+      coords = locations;
+      total();
+    }catch(e){
+      status.textContent = (current ? current.s.name+" · " : "")+e.message;
+    }finally{
+      lock(false);
+      current?.address.focus();
+    }
+  };
+  cancel.onclick = ()=>dialog.close();
+  dialog.oncancel = e=>{if(busy)e.preventDefault()};
+  dialog.onclose = ()=>dialog.remove();
+  save.onclick = async ()=>{
+    const complete = rows.every(r=>r.km.value!=="" && r.km.validity.valid);
+    if(!complete && rows.some(r=>r.km.value!=="")){
+      status.textContent = "Введіть км для всіх відрізків або натисніть «Розрахувати км».";
+      return;
+    }
+    lock(true);
+    const deliveries = rows.slice(shops.length,-1);
+    const trip = {
+      shops, manual:shops.length ? "" : manual.value.trim(),
+      pins:Object.fromEntries(shops.map((name,i)=>[name,rows[i].address.value.trim()])),
+      addresses:[depot,...shops.map(name=>outlets[name]),...deliveries.map(r=>r.address.value.trim()),depot],
+      ids:["",...rows.map(r=>r.s.id??"")],
+      coords:coords || null, legs:complete ? rows.map(r=>Number(r.km.value)) : null
+    };
+    try{
+      const result = await runTransaction(ref(db,"routes/"+routeId), live=>{
+        if(live?.points?.length!==route.points.length ||
+           JSON.stringify(live.trip)!==JSON.stringify(route.trip) ||
+           live.points.some((p,i)=>p.id!==route.points[i].id || p.rawText!==route.points[i].rawText)) return;
+        const points = live.points.map(p=>{
+          const row = deliveries.find(r=>r.s.id===p.id);
+          return {...p,storeTask:!row,tripAddress:row ? row.address.value.trim() : (p.tripAddress || "")};
+        });
+        return {...live,points,trip};
+      },{applyLocally:false});
+      if(!result.committed) return status.textContent="Маршрут змінився. Відкрийте його повторно.";
+      dialog.close();
+      showNotice(complete?"Кілометраж збережено":"Зупинки збережено без кілометражу");
+    }catch{
+      status.textContent="Не вдалося зберегти. Спробуйте ще раз.";
+    }finally{lock(false)}
+  };
+  draw(true);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function reorderTrip(route,draft){
+  const trip = route.trip;
+  if(!trip?.coords) return null;
+  const shops = trip.shops || [];
+  const stops = tripStops({points:draft},shops);
+  const positions = stops.map((s,i)=>s.id==null ? i : trip.ids.indexOf(s.id));
+  if(stops.length!==trip.coords.length || stops.some((s,i)=>trip.addresses[positions[i]]!==s.address)) return null;
+  const coords = positions.map(i=>trip.coords[i]);
+  return {...trip,coords,legs:await roadLegs(coords),
+    ids:stops.map(s=>s.id??""),addresses:stops.map(s=>s.address)};
+}
+
 function addOrderButton(wrap, routeId){
   if(routes[routeId].points.length < 2) return;
   const button = document.createElement("button");
@@ -3345,6 +3674,9 @@ function editOrder(routeId){
     save.textContent = "Збереження…";
     error.textContent = "";
     try {
+      const before = routes[routeId];
+      let refreshed;
+      try{ refreshed = await reorderTrip(before,draft); }catch{ refreshed = null; }
       const result = await runTransaction(ref(db, "routes/" + routeId), route => {
         // Keep concurrent status edits, but never overwrite a changed itinerary.
         const points = route?.points;
@@ -3353,13 +3685,15 @@ function editOrder(routeId){
         const latest = new Map(points.map(p => [p.id,p]));
         if(latest.size !== points.length) return;
         return {...route,
+          ...(refreshed && JSON.stringify(route.trip)===JSON.stringify(before.trip) ? {trip:refreshed} : {}),
           points: draft.map((p,i) => ({...latest.get(p.id), pointLabel:`${i+1}-точка`})),
           history: appendHistory(route, "Змінено порядок точок")
         };
       }, {applyLocally:false});
       if(result.committed){
         dialog.close();
-        showNotice("Порядок збережено");
+        if(before.trip && !refreshed) showNotice("Порядок збережено. Перевірте кілометраж.","warn");
+        else showNotice("Порядок збережено");
         return;
       }
       error.textContent = "Маршрут змінився. Закрийте вікно й відкрийте його знову.";
@@ -3430,8 +3764,10 @@ function renderCurrentRoute(){
   table.innerHTML = '<colgroup><col style="width:130px"><col></colgroup>';
   const tbody = document.createElement("tbody");
   const search = searchableText(routeSearchTerm);
+  wrap.innerHTML = "";
+  const distances = tripPanel(wrap,currentRouteId,true);
 
-  points.forEach(point => {
+  points.forEach((point,index) => {
     const isMatch = search && searchableText(`${point.pointLabel || ""} ${point.shop || ""} ${point.rawText || ""} ${point.status || ""}`).includes(search);
     const tr1 = document.createElement("tr");
     if(point.fromFirm) tr1.className = "row-firm";
@@ -3441,6 +3777,7 @@ function renderCurrentRoute(){
     leftTd.className = "left-col";
     leftTd.rowSpan = 3;
     leftTd.textContent = point.pointLabel;
+    if(distances[index]) leftTd.append(document.createElement("br"),distances[index]);
     const shopTd = document.createElement("td");
     shopTd.className = "shop";
     shopTd.innerHTML = `${escapeHtml(point.shop || "Магазин")}${point.important ? '<div class="important-flag">ВАЖЛИВО</div>' : ''}`;
@@ -3493,8 +3830,8 @@ function renderCurrentRoute(){
     const receivedAmount = parseManualCost(point.receivedAmount);
     btnWrap.appendChild(makeBtn(receivedAmount === null ? "Отримано коштів" : `Отримано: ${formatMoney(receivedAmount)}`, receivedAmount === null ? "secondary" : "green", ()=>editReceivedAmount(currentRouteId, point)));
     btnWrap.appendChild(makeBtn(point.driverNote ? "Примітка ✔":"Примітка", point.driverNote ? "blue":"secondary", ()=>openNoteEditor(currentRouteId, point)));
-    btnWrap.appendChild(makeBtn("Магазин","secondary",()=>{
-      const next = prompt("Назва магазину", point.shop || "");
+    btnWrap.appendChild(makeBtn("Назва точки","secondary",()=>{
+      const next = prompt("Назва точки", point.shop || "");
       if(next !== null && next.trim()) updatePoint(currentRouteId, point.id, {shop: next.trim()}, "Змінено магазин");
     }));
     btnWrap.appendChild(makeBtn("Редагувати","secondary",()=>{
@@ -3509,7 +3846,6 @@ function renderCurrentRoute(){
   });
 
   table.appendChild(tbody);
-  wrap.innerHTML = "";
   wrap.insertAdjacentHTML("beforeend", buildChangeLogHtml(route));
   addOrderButton(wrap, currentRouteId);
   wrap.appendChild(table);
@@ -3577,12 +3913,13 @@ function renderDriverCurrentRoute(){
     return;
   }
   wrap.innerHTML = "";
+  const distances = tripPanel(wrap,selectedDriverRouteId,false);
   addOrderButton(wrap, selectedDriverRouteId);
-  points.forEach(point => {
+  points.forEach((point,index) => {
     const card = document.createElement("div");
     card.className = "driver-card" + (point.fromFirm ? " firm" : "") + (point.important ? " important" : "");
     card.innerHTML = `
-      <div class="point">${point.pointLabel}</div>
+      <div class="point">${point.pointLabel} ${escapeHtml(distances[index])}</div>
       <div class="shop">${escapeHtml(point.shop || "Магазин")}</div>
       ${point.important ? '<div class="important-flag">ВАЖЛИВО</div>' : ''}
       ${point.fromFirm ? '<div class="firm-badge">ФІРМА</div>' : ''}
