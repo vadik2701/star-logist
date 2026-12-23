@@ -85,6 +85,13 @@ button{border:none;border-radius:14px;padding:12px 18px;cursor:pointer;font-size
 .route-conducted-button.active{background:#dc2626;color:#fff;outline:3px solid #fecaca}
 .route-conducted-button:disabled{opacity:.35;cursor:not-allowed}
 .route-conducted-badge{display:inline-flex;align-items:center;margin-left:8px;padding:3px 7px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:900;vertical-align:middle}
+.route-combo{position:relative;min-width:0}
+#routeNameInput{padding-right:44px}
+#routeShopToggle{position:absolute;right:1px;top:1px;bottom:1px;width:42px;background:transparent;box-shadow:none;color:#111827;font-size:20px;padding:0 0 6px}
+#routeShopList{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:30;background:white;border:1px solid #c7c7c7;border-radius:10px;box-shadow:0 6px 18px #11182722;max-height:min(38vh,280px);overflow:auto}
+#routeShopList [role=option]{padding:12px;cursor:pointer}
+#routeShopList [role=option]:hover,#routeShopList [aria-selected=true]{background:#e5efff}
+#routeDateInput{min-width:0;min-height:46px;cursor:pointer;color:#111827}
 .driver-grid{display:grid;grid-template-columns:1fr;gap:8px}
 .driver-editor-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc}
 .driver-name-input{grid-column:1/-1;min-width:0;font-weight:800;background:#fff}
@@ -479,12 +486,14 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
           <div class="panel">
             <h3 style="margin-top:0">Новий маршрут</h3>
             <div class="driver-grid">
-              <input id="routeNameInput" placeholder="Назва маршруту, напр. Львів 1 24.04" />
-              <label for="newShop">Магазин</label>
-              <select id="newShop"><option value="">Визначити за назвою</option></select>
-              <input id="customShop" style="display:none" maxlength="80" placeholder="Своя назва магазину" />
-              <div id="shopHint" class="small" aria-live="polite"></div>
-              <input id="routeDateInput" placeholder="Дата" />
+              <label for="routeNameInput">Магазин або назва маршруту</label>
+              <div class="route-combo">
+                <input id="routeNameInput" role="combobox" aria-controls="routeShopList" aria-expanded="false" aria-autocomplete="list" autocomplete="off" placeholder="Вибери або введи назву" />
+                <button type="button" id="routeShopToggle" aria-label="Список магазинів" tabindex="-1">⌄</button>
+                <div id="routeShopList" role="listbox" aria-label="Магазини" hidden></div>
+              </div>
+              <label for="routeDateInput">Дата</label>
+              <input id="routeDateInput" type="date" lang="uk" />
               <select id="routeDriverSelect"></select>
               <select id="routeVehicleSelect"></select>
               <button class="primary" id="createRouteBtn">Створити маршрут</button>
@@ -2109,11 +2118,12 @@ document.getElementById("addStarTtnRowBtn").addEventListener("click", addStarTtn
 document.getElementById("saveStarTtnBtn").addEventListener("click", saveStarTtn);
 
 async function createRoute(){
-  const trip = shopChoice.read();
-  if(!trip && /(?:^|\s)львів(?=\s|$)/iu.test(document.getElementById("routeNameInput").value))
-    return showNotice("Вибери Львів 1, Львів 2 або ручний ввід","warn");
-  const name = document.getElementById("routeNameInput").value.trim() || trip?.shops?.[0] || trip?.manual;
-  const date = document.getElementById("routeDateInput").value.trim();
+  const name = document.getElementById("routeNameInput").value.trim();
+  const shop = detectShop(name);
+  const trip = shop ? {shops:[shop]} : {manual:name,direct:true};
+  const dateInput = document.getElementById("routeDateInput");
+  if(!dateInput.reportValidity()) return;
+  const date = dateInput.value.split("-").reverse().join(".");
   const driverId = document.getElementById("routeDriverSelect").value;
   const vehicle = document.getElementById("routeVehicleSelect").value;
   if(!name) return showNotice("Введи назву маршруту","warn");
@@ -3328,35 +3338,78 @@ function routeTrip(route){
 function shopCaption(route){
   const trip = routeTrip(route);
   const label = trip?.shops?.join(" → ") || trip?.manual || (trip?.direct ? "Без заїзду" : "");
+  if(label===route.name) return "";
   return label ? '<div class="route-shop">Магазин · '+escapeHtml(label)+'</div>' : "";
 }
 
 function setupShopChoice(){
-  const select = document.getElementById("newShop");
-  const name = document.getElementById("routeNameInput");
-  const custom = document.getElementById("customShop");
-  const hint = document.getElementById("shopHint");
-  for(const shop of Object.keys(outlets)) select.add(new Option(shop,shop));
-  select.add(new Option("Ввести вручну · без заїзду","manual"));
-  function refresh(){
-    const manual = select.value==="manual";
-    custom.style.display = manual ? "block" : "none";
-    const found = detectShop(name.value);
-    select.options[0].textContent = found ? "Автоматично · "+found : "Визначити за назвою";
-    hint.textContent = manual ? "Зі складу одразу до першої доставки." :
-      outlets[select.value || found] || (/львів/i.test(name.value) ? "Вибери Львів 1 або Львів 2." : "Введи назву рейсу або вибери магазин.");
+  const input = document.getElementById("routeNameInput");
+  const toggle = document.getElementById("routeShopToggle");
+  const menu = document.getElementById("routeShopList");
+  const date = document.getElementById("routeDateInput");
+  let active = -1;
+  function close(){
+    menu.hidden = true;
+    active = -1;
+    input.setAttribute("aria-expanded","false");
+    input.removeAttribute("aria-activedescendant");
   }
-  name.addEventListener("input",refresh);
-  select.addEventListener("change",refresh);
-  refresh();
-  return {
-    read(){
-      if(select.value==="manual") return {manual:custom.value.trim(),direct:true};
-      const shop = select.value || detectShop(name.value);
-      return shop ? {shops:[shop]} : null;
-    },
-    reset(){select.value=""; custom.value=""; refresh()}
+  function choose(shop){
+    input.value = shop;
+    input.focus({preventScroll:true});
+    close();
+  }
+  function open(filter=""){
+    close();
+    menu.replaceChildren();
+    for(const shop of Object.keys(outlets)){
+      if(!shop.toLowerCase().includes(filter.trim().toLowerCase())) continue;
+      const item = document.createElement("div");
+      item.id = "shop-option-"+menu.children.length;
+      item.setAttribute("role","option");
+      item.textContent = shop;
+      item.onmousedown = event=>event.preventDefault();
+      item.onclick = ()=>choose(shop);
+      menu.append(item);
+    }
+    if(menu.children.length){
+      menu.hidden = false;
+      input.setAttribute("aria-expanded","true");
+    }
+  }
+  input.onclick = ()=>open();
+  input.oninput = ()=>open(input.value);
+  toggle.onclick = ()=>{
+    const show = menu.hidden;
+    input.focus({preventScroll:true});
+    if(show) open(); else close();
   };
+  input.onkeydown = event=>{
+    if(event.key==="Escape" || event.key==="Tab") return close();
+    if(event.key==="Enter" && active>=0){
+      event.preventDefault();
+      return choose(menu.children[active].textContent);
+    }
+    if(!["ArrowDown","ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    if(menu.hidden) open();
+    const count = menu.children.length;
+    active = event.key==="ArrowDown" ? (active+1)%count : active<=0 ? count-1 : active-1;
+    const item = menu.children[active];
+    for(const child of menu.children) child.setAttribute("aria-selected",String(child===item));
+    input.setAttribute("aria-activedescendant",item.id);
+    item.scrollIntoView({block:"nearest"});
+  };
+  document.addEventListener("pointerdown",event=>{
+    if(!input.parentElement.contains(event.target)) close();
+  });
+  input.parentElement.addEventListener("focusout",event=>{
+    if(event.relatedTarget && !input.parentElement.contains(event.relatedTarget)) close();
+  });
+  date.addEventListener("click",()=>{
+    if(date.showPicker && navigator.userActivation?.isActive) date.showPicker();
+  });
+  return {reset:close};
 }
 
 const shopMaps = new Map([
