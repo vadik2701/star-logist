@@ -221,6 +221,19 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .driver-card.important{background:#fef3c7;border-color:#f59e0b}
 .point{font-size:24px;font-weight:700;margin-bottom:8px}
 .firm-badge{display:inline-block;background:#16a34a;color:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:14px;margin-bottom:10px}
+@media print{.order-button{display:none}}
+.order-button{margin-bottom:12px}
+.order-editor{width:min(92vw,520px);border:0;border-radius:18px;padding:16px;color:#172033}
+.order-editor::backdrop{background:#10182899}
+.order-editor h3{margin:0 0 14px;overflow-wrap:anywhere}
+.order-editor .choices{display:grid;gap:8px;max-height:52dvh;overflow:auto;padding:4px}
+.order-editor .numbers{grid-template-columns:repeat(auto-fit,minmax(54px,1fr))}
+.order-editor .choices button{padding:12px 8px;min-height:48px;overflow-wrap:anywhere}
+.order-editor .choices:not(.numbers) button{text-align:left}
+.order-editor small{display:block;margin-top:5px;font-weight:400}
+.order-editor footer{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+.order-editor footer button{flex:1;padding:12px 8px}
+.order-editor button:disabled{opacity:.5}
 .driver-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .logout{margin-left:auto}
 .rich-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
@@ -895,7 +908,7 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
-import { getDatabase, ref, set, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
+import { getDatabase, runTransaction, ref, set, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
 
 const DISPATCHER_PASSWORD = "224816";
 const DRIVER_PASSWORD = "8888";
@@ -3263,17 +3276,103 @@ async function deletePoint(routeId, pointId){
   await update(ref(db, "routes/" + routeId), { points, history: appendHistory(route, "Видалено точку") });
 }
 
-async function movePoint(routeId, pointId, direction){
-  const route = routes[routeId];
-  if(!route) return;
-  const points = [...(route.points || [])];
-  const index = points.findIndex(p => p.id === pointId);
-  const nextIndex = index + direction;
-  if(index < 0 || nextIndex < 0 || nextIndex >= points.length) return;
-  const [point] = points.splice(index, 1);
-  points.splice(nextIndex, 0, point);
-  const normalized = points.map((p,i)=>({...p, pointLabel:`${i+1}-точка`}));
-  await update(ref(db, "routes/" + routeId), { points: normalized, history: appendHistory(route, "Змінено порядок точок") });
+function addOrderButton(wrap, routeId){
+  if(routes[routeId].points.length < 2) return;
+  const button = document.createElement("button");
+  button.className = "blue order-button";
+  button.textContent = "Змінити порядок";
+  button.onclick = () => editOrder(routeId);
+  wrap.append(button);
+}
+
+function editOrder(routeId){
+  const original = routes[routeId].points;
+  const draft = [...original];
+  const dialog = document.createElement("dialog");
+  dialog.className = "order-editor";
+  dialog.setAttribute("aria-labelledby", "order-title");
+  dialog.innerHTML = `
+    <h3 id="order-title"></h3>
+    <div class="choices"></div>
+    <div role="alert"></div>
+    <footer><button class="secondary">Скасувати</button>
+    <button class="green">Зберегти порядок</button></footer>`;
+  const title = dialog.querySelector("h3");
+  const choices = dialog.querySelector(".choices");
+  const error = dialog.querySelector("[role=alert]");
+  const [cancel, save] = dialog.querySelectorAll("button");
+  let saving = false;
+  dialog.onclose = () => dialog.remove();
+  dialog.oncancel = event => { if(saving) event.preventDefault(); };
+  document.body.append(dialog);
+
+  function render(from = null, focusIndex = 0){
+    const picking = from !== null;
+    title.textContent = picking
+      ? `Якою точкою поставити доставку №${from+1} (${draft[from].shop || "Магазин"})?`
+      : "Виберіть доставку, яку хочете перемістити";
+    cancel.textContent = picking ? "Назад" : "Скасувати";
+    cancel.onclick = () => picking ? render(null, from) : dialog.close();
+    save.hidden = picking;
+    save.disabled = draft.every((p,i) => p === original[i]);
+    choices.classList.toggle("numbers", picking);
+    choices.replaceChildren();
+    draft.forEach((point,i) => {
+      const button = document.createElement("button");
+      button.className = i === from ? "blue" : "secondary";
+      button.textContent = picking ? String(i+1)
+        : `${i+1}. ${point.shop || "Магазин"}`;
+      if(!picking && point.rawText){
+        const detail = document.createElement("small");
+        detail.textContent = point.rawText;
+        button.append(detail);
+      }
+      button.onclick = () => {
+        if(!picking) return render(i);
+        const [moved] = draft.splice(from,1);
+        draft.splice(i,0,moved);
+        render(null,i);
+      };
+      choices.append(button);
+    });
+    choices.scrollTop = 0;
+    choices.children[focusIndex].focus();
+  }
+
+  save.onclick = async () => {
+    saving = true;
+    choices.inert = cancel.disabled = save.disabled = true;
+    save.textContent = "Збереження…";
+    error.textContent = "";
+    try {
+      const result = await runTransaction(ref(db, "routes/" + routeId), route => {
+        // Keep concurrent status edits, but never overwrite a changed itinerary.
+        const points = route?.points;
+        if(!points || points.length !== original.length ||
+           points.some((p,i) => p.id !== original[i].id)) return;
+        const latest = new Map(points.map(p => [p.id,p]));
+        if(latest.size !== points.length) return;
+        return {...route,
+          points: draft.map((p,i) => ({...latest.get(p.id), pointLabel:`${i+1}-точка`})),
+          history: appendHistory(route, "Змінено порядок точок")
+        };
+      }, {applyLocally:false});
+      if(result.committed){
+        dialog.close();
+        showNotice("Порядок збережено");
+        return;
+      }
+      error.textContent = "Маршрут змінився. Закрийте вікно й відкрийте його знову.";
+    } catch {
+      error.textContent = "Не вдалося зберегти порядок. Спробуйте ще раз.";
+    } finally {
+      saving = false;
+      choices.inert = cancel.disabled = save.disabled = false;
+      save.textContent = "Зберегти порядок";
+    }
+  };
+  render();
+  dialog.showModal();
 }
 
 function buildChangeLogHtml(route){
@@ -3382,8 +3481,6 @@ function renderCurrentRoute(){
     }
 
     btnWrap.appendChild(makeBtn(point.smsLast ? "SMS ✓" : "SMS клієнту",point.smsLast ? "green" : "blue",()=>openSmsEditor(currentRouteId, point)));
-    btnWrap.appendChild(makeBtn("Вгору","secondary",()=>movePoint(currentRouteId, point.id, -1)));
-    btnWrap.appendChild(makeBtn("Вниз","secondary",()=>movePoint(currentRouteId, point.id, 1)));
     btnWrap.appendChild(makeBtn("Очікує","waiting-btn",()=>updatePoint(currentRouteId, point.id, {status:"Очікує"}, "Статус: Очікує")));
     btnWrap.appendChild(makeBtn("Загружено","blue",()=>updatePoint(currentRouteId, point.id, {status:"Загружено"}, "Статус: Загружено")));
     btnWrap.appendChild(makeBtn("Доставлено","green",()=>updatePoint(currentRouteId, point.id, {status:"Доставлено"}, "Статус: Доставлено")));
@@ -3414,6 +3511,7 @@ function renderCurrentRoute(){
   table.appendChild(tbody);
   wrap.innerHTML = "";
   wrap.insertAdjacentHTML("beforeend", buildChangeLogHtml(route));
+  addOrderButton(wrap, currentRouteId);
   wrap.appendChild(table);
   wrap.insertAdjacentHTML("beforeend", buildDriverReportHtml(route));
   wrap.insertAdjacentHTML("beforeend", buildStatusSummaryHtml(points));
@@ -3479,6 +3577,7 @@ function renderDriverCurrentRoute(){
     return;
   }
   wrap.innerHTML = "";
+  addOrderButton(wrap, selectedDriverRouteId);
   points.forEach(point => {
     const card = document.createElement("div");
     card.className = "driver-card" + (point.fromFirm ? " firm" : "") + (point.important ? " important" : "");
@@ -3491,8 +3590,6 @@ function renderDriverCurrentRoute(){
       ${noteHtml(point)}
       <div class="status-badge ${badgeClass(point.status)}">Статус: ${point.status}</div>
       <div class="driver-actions" style="margin-top:14px">
-        <button class="secondary" data-action="up" data-point="${point.id}">Вгору</button>
-        <button class="secondary" data-action="down" data-point="${point.id}">Вниз</button>
         <button class="waiting-btn" data-action="waiting" data-point="${point.id}">Очікує</button>
         <button class="blue" data-action="loaded" data-point="${point.id}">Загружено</button>
         <button class="green" data-action="delivered" data-point="${point.id}">Доставлено</button>
@@ -3505,8 +3602,6 @@ function renderDriverCurrentRoute(){
     btn.onclick = ()=>{
       const pointId = Number(btn.getAttribute("data-point"));
       const action = btn.getAttribute("data-action");
-      if(action === "up") movePoint(selectedDriverRouteId, pointId, -1);
-      if(action === "down") movePoint(selectedDriverRouteId, pointId, 1);
       if(action === "waiting") updatePoint(selectedDriverRouteId, pointId, {status:"Очікує"}, "Водій поставив статус Очікує");
       if(action === "loaded") updatePoint(selectedDriverRouteId, pointId, {status:"Загружено"}, "Водій поставив статус Загружено");
       if(action === "delivered") driverDeliverPoint(selectedDriverRouteId, pointId);
