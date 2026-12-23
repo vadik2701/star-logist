@@ -3375,6 +3375,12 @@ function routeRegion(route,shops){
   return shopRegions[shop] || "";
 }
 
+const rivneVillages = new Map([
+  ["зоря", {county:"рівненський",coords:[26.028698,50.726673]}],
+  ["жобрин", {county:"рівненський",coords:[26.0577296,50.8199365]}],
+  ["тинне", {county:"сарненський",coords:[26.771561,51.165131]}]
+]);
+
 function villageParts(value, region=""){
   let text = String(value || "").toLowerCase().replace(/сарненьський/g,"сарненський")
     .replace(/[,\s;]+/g," ").trim();
@@ -3394,8 +3400,8 @@ function villageParts(value, region=""){
   }
   if([state,county].some(part=>part && !/^[а-яіїєґ’ʼ'-]+$/iu.test(part))) return null;
   const place = text.replace(/^(?:(?:село|селище|смт|с|м)\s+|(?:с|м|смт)\.\s*)/u,"");
-  if(place==="зоря" && !county && (state || region).toLowerCase()==="рівненська") county="рівненський";
-  if(place==="тинне" && !county && (state || region).toLowerCase()==="рівненська") county="сарненський";
+  const known = rivneVillages.get(place);
+  if(known && !county && (state || region).toLowerCase()==="рівненська") county=known.county;
   if(!county && !state && !region && place===text) return null;
   if(!/^[а-яіїєґ][а-яіїєґ’ʼ'-]+(?: [а-яіїєґ’ʼ'-]+){0,2}$/u.test(place)) return null;
 
@@ -3403,10 +3409,8 @@ function villageParts(value, region=""){
 }
 
 async function locateVillage([state,county,place]){
-  if(place==="зоря" && county==="рівненський" && (!state || state==="рівненська"))
-    return [26.028698,50.726673];
-  if(place==="тинне" && county==="сарненський" && (!state || state==="рівненська"))
-    return [26.771561,51.165131];
+  const known = rivneVillages.get(place);
+  if(known && county===known.county && (!state || state==="рівненська")) return known.coords;
   const query = [place,county && county+" район",state && state+" область"].filter(Boolean).join(" ");
   const result = await mapJson("https://photon.komoot.io/api/?limit=15&q="+encodeURIComponent(query));
   const norm = s=>String(s || "").toLowerCase().replace(/[’ʼ']/g,"'");
@@ -3428,12 +3432,12 @@ function suggestedAddress(text){
     .map(l=>l.split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;|\+?380\d)/iu)[0].trim());
   const tynne = clean.find(l=>/(?:^|[ ,])тинне(?:$|[ ,])/iu.test(l) && /сарнен[ь]?ський/iu.test(l) && !/вул\.|вулиця|обл/iu.test(l));
   if(tynne) return "Тинне, Сарненський район";
-  const zoria = clean.find(l=>/^(?:село +|с\.? *)?зоря[.!]?$/iu.test(l));
+  const known = clean.map(l=>l.replace(/[.!]$/,"")).find(l=>rivneVillages.has(l.toLowerCase()));
   const village = clean.find(l=>villageParts(l)?.[1]) ||
     clean.flatMap((l,i)=>[clean.slice(i,i+2),clean.slice(i,i+3)])
       .filter(group=>group.every(l=>l && /(?:обл|район|р-н|^село |^с\.)/iu.test(l)))
       .map(group=>group.join(", ")).find(l=>villageParts(l)?.[1]) ||
-    clean.find(l=>villageParts(l)) || zoria?.replace(/[.!]$/,"") || clean.find(l=>/^тинне$/iu.test(l));
+    clean.find(l=>villageParts(l)) || known;
   return (village || line || "").replace(/^\s*адреса\s*[:–-]\s*/iu,"")
     .split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;)/iu)[0].trim();
 }
