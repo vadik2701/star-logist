@@ -3322,6 +3322,22 @@ function kmLabel(value){
   return value.toLocaleString("uk-UA",{maximumFractionDigits:1})+" км";
 }
 
+const shopMaps = new Map([
+  ["Тернопіль","https://maps.app.goo.gl/wRCaS1DPL8fFZ7s26"],
+  ["Шептицький","https://maps.app.goo.gl/Ef8dYGJXsy4ZGH1T7"]
+]);
+
+function appendShopMap(parent,name){
+  if(!shopMaps.has(name)) return;
+  const link = document.createElement("a");
+  link.href = shopMaps.get(name);
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = name+" · Google Maps";
+  link.style.display = "block";
+  parent.append(link);
+}
+
 function tripPanel(wrap, routeId, dispatcher){
   const route = routes[routeId];
   const trip = route.trip;
@@ -3342,6 +3358,7 @@ function tripPanel(wrap, routeId, dispatcher){
   const info = document.createElement("div");
   info.textContent = ["Склад у Бродах", ...shops, trip.manual, "Доставки", "Склад"].filter(Boolean).join(" → ");
   box.append(info);
+  shops.forEach(name=>appendShopMap(box,name));
   if(!trip.legs || trip.legs.length !== stops.length-1 ||
       stops.some((s,i) => s.address !== trip.addresses?.[i] || (s.id ?? "") !== trip.ids?.[i])){
     box.append("Маршрут змінився. Потрібно оновити кілометраж.");
@@ -3505,6 +3522,7 @@ function editTrip(routeId){
         hint.style.display = "block";
         hint.textContent = s.address+" · Якщо будинок не знайдено, вставте координати замість адреси.";
         label.append(hint);
+        appendShopMap(label,s.name);
       }
       if(isShop){
         const remove = document.createElement("button");
