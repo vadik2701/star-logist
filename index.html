@@ -230,7 +230,9 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 .trip-editor .tasks label{display:block;padding:8px;overflow-wrap:anywhere}
 .trip-editor input[type=checkbox]{width:20px;height:20px}
 .trip-editor summary{cursor:pointer;color:#1d4ed8;font-weight:bold}
-.trip-editor [role=status]{font-weight:bold}
+.trip-editor [role=status]{font-weight:bold;overflow-wrap:anywhere}
+.trip-result:not(:empty){background:#eff6ff;color:#172033;border-radius:12px;padding:12px;line-height:1.5;margin-bottom:12px;max-height:30vh;overflow:auto}
+.trip-editor input[aria-invalid=true]{border:2px solid #b91c1c}
 .trip-editor input,.trip-editor select{width:100%;min-width:0;padding:10px 6px}
 .order-button{margin-bottom:12px}
 .order-editor{width:min(92vw,520px);border:0;border-radius:18px;padding:16px;color:#172033}
@@ -2754,7 +2756,7 @@ document.getElementById("savePointEditBtn").addEventListener("click", () => {
   if(!text) return showNotice("Текст доставки не може бути порожній","warn");
   updatePoint(editingPoint.routeId, editingPoint.pointId, {
     rawText: text,
-    tripAddress:null, skipDistance:null,
+    tripAddress:null, skipDistance:null, unresolvedAddress:null,
     rawHtml: sanitizeRichHtml(editor.innerHTML)
   });
   closePointEditor();
@@ -3368,6 +3370,11 @@ const shopRegions = {
 };
 const rivneEstimate = "Бурштиновий масив, орієнтир № 45";
 
+function routeRegion(route,shops){
+  const shop = shops.length===1 ? shops[0] : detectShop(route.name);
+  return shopRegions[shop] || "";
+}
+
 function villageParts(value, region=""){
   let text = String(value || "").toLowerCase().replace(/сарненьський/g,"сарненський")
     .replace(/[,\s;]+/g," ").trim();
@@ -3387,6 +3394,7 @@ function villageParts(value, region=""){
   }
   if([state,county].some(part=>part && !/^[а-яіїєґ’ʼ'-]+$/iu.test(part))) return null;
   const place = text.replace(/^(?:(?:село|селище|смт|с|м)\s+|(?:с|м|смт)\.\s*)/u,"");
+  if(place==="зоря" && !county && (state || region).toLowerCase()==="рівненська") county="рівненський";
   if(place==="тинне" && !county && (state || region).toLowerCase()==="рівненська") county="сарненський";
   if(!county && !state && !region && place===text) return null;
   if(!/^[а-яіїєґ][а-яіїєґ’ʼ'-]+(?: [а-яіїєґ’ʼ'-]+){0,2}$/u.test(place)) return null;
@@ -3395,6 +3403,8 @@ function villageParts(value, region=""){
 }
 
 async function locateVillage([state,county,place]){
+  if(place==="зоря" && county==="рівненський" && (!state || state==="рівненська"))
+    return [26.028698,50.726673];
   if(place==="тинне" && county==="сарненський" && (!state || state==="рівненська"))
     return [26.771561,51.165131];
   const query = [place,county && county+" район",state && state+" область"].filter(Boolean).join(" ");
@@ -3418,11 +3428,12 @@ function suggestedAddress(text){
     .map(l=>l.split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;|\+?380\d)/iu)[0].trim());
   const tynne = clean.find(l=>/(?:^|[ ,])тинне(?:$|[ ,])/iu.test(l) && /сарнен[ь]?ський/iu.test(l) && !/вул\.|вулиця|обл/iu.test(l));
   if(tynne) return "Тинне, Сарненський район";
+  const zoria = clean.find(l=>/^(?:село +|с\.? *)?зоря[.!]?$/iu.test(l));
   const village = clean.find(l=>villageParts(l)?.[1]) ||
     clean.flatMap((l,i)=>[clean.slice(i,i+2),clean.slice(i,i+3)])
       .filter(group=>group.every(l=>l && /(?:обл|район|р-н|^село |^с\.)/iu.test(l)))
       .map(group=>group.join(", ")).find(l=>villageParts(l)?.[1]) ||
-    clean.find(l=>villageParts(l)) || clean.find(l=>/^тинне$/iu.test(l));
+    clean.find(l=>villageParts(l)) || zoria?.replace(/[.!]$/,"") || clean.find(l=>/^тинне$/iu.test(l));
   return (village || line || "").replace(/^\s*адреса\s*[:–-]\s*/iu,"")
     .split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;)/iu)[0].trim();
 }
@@ -3482,9 +3493,9 @@ function tripPanel(wrap, routeId, dispatcher){
   if(!trip) return [];
   const shops = trip.shops || [];
   const stops = tripStops(route,shops);
-  const region = shops.length===1 ? shopRegions[shops[0]] : "";
+  const region = routeRegion(route,shops);
   const approximate = stops.map(s=>s.id!=null ? !!villageParts(s.address,region) : trip.pins?.[s.name]===rivneEstimate);
-  const labels = route.points.map(p=>p.storeTask ? "Завезти в магазин · "+shops[0] : pointAddress(p) ? "" : "Без адреси");
+  const labels = route.points.map(p=>p.unresolvedAddress ? "Адресу не знайдено" : p.storeTask ? "Завезти в магазин · "+shops[0] : pointAddress(p) ? "" : "Без адреси");
   const info = document.createElement("div");
   info.textContent = ["Склад у Бродах", ...shops, trip.manual, "Доставки", "Склад"].filter(Boolean).join(" → ");
   box.append(info);
@@ -3495,7 +3506,7 @@ function tripPanel(wrap, routeId, dispatcher){
     return labels;
   }
   const summary = document.createElement("strong");
-  summary.textContent = (approximate.some(Boolean) ? "Орієнтовно · " : "") + [...shops.map((s,i)=>s+" · "+kmLabel(trip.legs[i])),
+  summary.textContent = (route.points.some(p=>p.unresolvedAddress) ? "Частково · " : "")+(approximate.some(Boolean) ? "Орієнтовно · " : "") + [...shops.map((s,i)=>s+" · "+kmLabel(trip.legs[i])),
     "Назад до складу · "+kmLabel(trip.legs.at(-1)),
     "Разом · "+kmLabel(trip.legs.reduce((a,b)=>a+b,0))].join("  |  ");
   box.append(summary);
@@ -3522,7 +3533,14 @@ const fixedLocations = {
 };
 
 async function mapJson(url){
-  const response = await fetch(url,{signal:AbortSignal.timeout(15000),referrerPolicy:"no-referrer"});
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(),15000);
+  let response;
+  try{
+    response = await fetch(url,{signal:controller.signal,referrerPolicy:"no-referrer"});
+  }catch{
+    throw Error("Сервіс карт не відповідає. Перевірте інтернет і повторіть розрахунок.");
+  }finally{ clearTimeout(timer); }
   if(!response.ok) throw Error("Картографічний сервіс недоступний. Повторіть пізніше або введіть км вручну.");
   return response.json();
 }
@@ -3592,13 +3610,15 @@ function editTrip(routeId){
     <div class="stops"></div>
     <p>Для села достатньо «Тинне, Сарненський район». Відстань до центру орієнтовна. Вказуйте лише адресу, без імен і телефонів.</p>
     <small>Адреси обробляє Photon (Komoot), координати — OSRM. Легковий профіль · © OpenStreetMap contributors</small>
-    <p role="status"></p>
+    <p role="status" aria-live="polite"></p>
+    <div class="trip-result"></div>
     <button class="blue">Розрахувати км</button>
     <footer><button class="secondary">Скасувати</button><button class="green">Зберегти</button></footer>`;
   const select = dialog.querySelector("select");
   const manual = dialog.querySelector("input");
   const list = dialog.querySelector(".stops");
   const status = dialog.querySelector("[role=status]");
+  const resultBox = dialog.querySelector(".trip-result");
   const [calc,cancel,save] = dialog.querySelectorAll("button");
   const fields = new Map();
   const tasks = new Set(route.points.filter(p=>p.storeTask).map(p=>p.id));
@@ -3624,11 +3644,23 @@ function editTrip(routeId){
     list.inert = select.disabled = manual.disabled = calc.disabled = save.disabled = cancel.disabled = flag;
   }
   function activeRows(){
-    return rows.filter(r=>r.s.id==null || r.address.value.trim());
+    return rows.filter(r=>r.s.id==null || (!r.unresolved && r.address.value.trim()));
   }
   function total(){
+    resultBox.replaceChildren();
+    const missing = rows.filter(r=>r.unresolved).map(r=>r.s.name);
+    if(missing.length) resultBox.append("Не враховано · "+missing.join(", ")+". Уточніть адреси й перерахуйте.");
     const filled = activeRows().every(r=>r.km.value!=="" && r.km.validity.valid);
-    status.textContent = filled ? (rows.some(r=>r.address.value===rivneEstimate || villageParts(r.address.value,shops.length===1 ? shopRegions[shops[0]] : "")) ? "Орієнтовно · " : "")+"Разом із поверненням · "+kmLabel(rows.reduce((n,r)=>n+Number(r.km.value),0)) : "";
+    if(filled){
+      for(const row of activeRows()){
+        const line = document.createElement("div");
+        line.textContent = row.s.name+" · "+kmLabel(Number(row.km.value));
+        resultBox.append(line);
+      }
+      if(rows.some(r=>r.address.value===rivneEstimate)) resultBox.append("Рівне · орієнтир № 45 замість № 39. ");
+      resultBox.append("Натисніть «Зберегти», щоб водій побачив відстані.");
+    }
+    status.textContent = filled ? (missing.length ? "Частково · " : "")+(rows.some(r=>r.address.value===rivneEstimate || villageParts(r.address.value,routeRegion(route,shops))) ? "Орієнтовно · " : "")+"Разом із поверненням · "+kmLabel(rows.reduce((n,r)=>n+Number(r.km.value),0)) : "";
   }
   function invalidate(){
     coords = null;
@@ -3667,7 +3699,7 @@ function editTrip(routeId){
       if(isShop && outletSearch.has(s.address)){
         const hint = document.createElement("small");
         hint.style.display = "block";
-        hint.textContent = s.address+" · Якщо будинок не знайдено, вставте координати замість адреси.";
+        hint.textContent = s.name==="Рівне" ? "Для № 39 використовуємо орієнтир № 45. Для точного розрахунку введіть координати." : s.address+" · Якщо будинок не знайдено, вставте координати замість адреси.";
         label.append(hint);
         appendShopMap(label,s.name);
       }
@@ -3684,7 +3716,8 @@ function editTrip(routeId){
       address.setAttribute("aria-label","Адреса · "+s.name);
       const savedPin = isShop ? prev.pins?.[s.name] : "";
       const oldDefault = s.name === "Луцьк" && savedPin === "Луцьк, Генерала Шухевича, 3";
-      address.value = fields.get(key) ?? (oldDefault ? s.address : savedPin || s.address);
+      const unresolved = s.id==null ? "" : route.points.find(p=>p.id===s.id)?.unresolvedAddress;
+      address.value = fields.get(key) ?? (unresolved || (oldDefault ? s.address : savedPin || s.address));
       address.readOnly = i===stops.length-2;
       const match = document.createElement("small");
       match.style.display = "block";
@@ -3696,15 +3729,22 @@ function editTrip(routeId){
           match.textContent = "Без адреси · пропускаємо";
           return;
         }
-        const parts = villageParts(address.value,shops.length===1 ? shopRegions[shops[0]] : "");
+        const parts = villageParts(address.value,routeRegion(route,shops));
         const title = word=>word.charAt(0).toUpperCase()+word.slice(1);
         match.textContent = parts ? "≈ "+[title(parts[2]),parts[1] && title(parts[1])+" район",parts[0] && title(parts[0])+" обл."].filter(Boolean).join(", ") : "";
       }
       label.append(match);
       preview();
-      address.oninput = ()=>{fields.set(key,address.value);preview();invalidate()};
+      address.oninput = ()=>{
+        const row = rows.find(r=>r.address===address);
+        row.unresolved = false;
+        address.removeAttribute("aria-invalid");
+        fields.set(key,address.value);preview();invalidate();
+      };
       km.type="number"; km.step="any"; km.min="0"; km.placeholder="км";
       km.setAttribute("aria-label","Від попередньої зупинки, км");
+      const skipped = !!unresolved && !fields.has(key);
+      if(skipped) {km.disabled=true;match.textContent="Уточніть адресу · не враховано";}
       if(valid && !km.disabled) km.value = prev.legs[legIndex++];
       km.oninput = ()=>{coords=null;total()};
       line.append(address,km);
@@ -3720,7 +3760,7 @@ function editTrip(routeId){
         line.append(estimate);
       }
       list.append(line);
-      return {s,address,km};
+      return {s,address,km,match,preview,unresolved:skipped};
     });
     total();
   }
@@ -3730,42 +3770,61 @@ function editTrip(routeId){
   };
   calc.onclick = async ()=>{
     lock(true);
-    coords = null;
+    resultBox.replaceChildren();
     const cache = new Map(Object.entries(fixedLocations));
     const locations = [fixedLocations[depot]];
     let current;
     try{
-      const region = shops.length===1 ? shopRegions[shops[0]] : "";
-      const active = activeRows();
-      if(active.length===1) throw Error("Немає адрес для розрахунку.");
-      const ordered = [...active].sort((a,b)=>Number(b.s.id!=null)-Number(a.s.id!=null));
-      for(const row of ordered){
+      const region = routeRegion(route,shops);
+      const pending = rows.filter(row=>row.address.value.trim());
+      const missing = new Set();
+      const rivne = pending.find(row=>row.s.name==="Рівне" && row.address.value.trim()===outlets["Рівне"]);
+      for(const row of pending){
         current = row;
         status.textContent = "Перевірка · "+row.s.name;
         const value = row.address.value.trim();
-        if(!cache.has(value)){
-          if(row.s.name==="Рівне" && value===rivneEstimate){
-            cache.set(value,[26.284524,50.6358754]);
-          }else{
-            cache.set(value,await locateStop(value,row.s.id!=null ? region : ""));
-          }
-          await new Promise(resolve=>setTimeout(resolve,1050));
+        if(cache.has(value)) continue;
+        if(row===rivne || (row.s.name==="Рівне" && value===rivneEstimate)){
+          cache.set(value,[26.284524,50.6358754]);
+          continue;
         }
+        try{
+          cache.set(value,await locateStop(value,row.s.id!=null ? region : ""));
+        }catch(e){
+          if(row.s.id==null || !/^(Будинок|Уточніть|Вкажіть|Перевірте місто)/.test(e.message)) throw e;
+          missing.add(row);
+        }
+        await new Promise(resolve=>setTimeout(resolve,1050));
       }
-      for(const row of active) locations.push(cache.get(row.address.value.trim()));
       current = null;
+      const active = pending.filter(row=>!missing.has(row));
+      if(active.length<2 || (missing.size && active.length===shops.length+1))
+        throw Error("Жодної адреси доставки не знайдено. Введіть село й район або координати.");
+      for(const row of active) locations.push(cache.get(row.address.value.trim()));
       status.textContent = "Розрахунок відстаней…";
       const legs = await roadLegs(locations);
+      if(rivne){
+        rivne.address.value = rivneEstimate;
+        fields.set("Рівне",rivneEstimate);
+      }
+      for(const row of pending){
+        row.unresolved = missing.has(row);
+        row.km.value = "";
+        row.preview();
+        row.address.setAttribute("aria-invalid",String(row.unresolved));
+        if(row.unresolved){
+          row.km.disabled = true;
+          row.match.textContent = "Уточніть адресу · не враховано";
+        }
+      }
       active.forEach((r,i)=>r.km.value=legs[i]);
       coords = locations;
       total();
     }catch(e){
-      status.textContent = current?.s.name==="Рівне" && current.address.value===outlets["Рівне"]
-        ? "Рівне · № 39 не знайдено. Введіть координати або виберіть орієнтир № 45 і натисніть «Розрахувати км»."
-        : (current ? current.s.name+" · " : "")+e.message;
+      status.textContent = (current ? current.s.name+" · " : "")+e.message;
     }finally{
       lock(false);
-      current?.address.focus();
+      status.scrollIntoView({block:"center"});
     }
   };
   cancel.onclick = ()=>dialog.close();
@@ -3795,7 +3854,8 @@ function editTrip(routeId){
         const points = live.points.map(p=>{
           const row = deliveries.find(r=>r.s.id===p.id);
           return {...p,storeTask:!row,
-            skipDistance:!!row && !row.address.value.trim() && !!suggestedAddress(p.rawText),
+            unresolvedAddress:row?.unresolved ? row.address.value.trim() : null,
+            skipDistance:!!row && (row.unresolved || (!row.address.value.trim() && !!suggestedAddress(p.rawText))),
             tripAddress:row ? row.address.value.trim() : (p.tripAddress || "")};
         });
         return {...live,points,trip};
