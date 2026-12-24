@@ -450,7 +450,42 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
 }
 
 </style>
-</head>
+<link rel="stylesheet" href="leaflet.css"><script src="leaflet.js"></script><style>#views{display:flex;gap:4px;background:#e4eaf3;border-radius:13px;padding:4px;margin-bottom:10px}
+#views button{flex:1;border:none;background:transparent;min-height:38px}
+#views button[aria-pressed=true]{background:white;color:#1557bd;box-shadow:0 1px 4px #1c376224}
+#atlas{display:none;background:white;border-radius:16px;overflow:hidden;box-shadow:0 3px 18px #10284c10}
+#atlas .flex{padding:10px 12px}#atlas button{font-size:14px;min-height:38px;color:#154faa}
+#map{height:clamp(310px,calc(100dvh - 410px),640px);background:#e0e9e4;isolation:isolate}
+#legend{padding:10px 12px;display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;font-weight:600}
+#legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--tone);margin-right:5px}
+#guide{display:block;padding:0 12px 12px}#pin{margin:0 12px 10px}
+.pin{display:grid;place-items:center;border:3px solid white;border-radius:50%;color:white;font:bold 15px system-ui;box-shadow:0 2px 6px #06163766}
+.pin.chosen{outline:3px solid #112849}
+.pin:focus-visible{outline:3px solid black}
+.leaflet-control-zoom a{color:#10284c}
+#map .leaflet-control-attribution{font-size:10px}
+body.mapping #driverView>.layout,body:not(.mapping) #routeTools{display:none!important}
+#views{position:sticky;top:0;z-index:20}
+#views button{color:#314364;width:50%;box-shadow:none;font-size:16px}
+#views button[aria-pressed=true]{background:#2467db;color:white}
+body.mapping #atlas{display:block}
+#atlas .flex,#routeTools .flex{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#atlas button,#routeTools button{background:#e6efff;color:#1557bd;font-size:14px;padding:10px;width:auto}
+#atlasProgress{width:100%;height:7px}
+#routeTools{padding:10px;background:white}#atlasCount{font-size:13px}
+#map{height:clamp(320px,55dvh,680px)}
+.stopModal{width:min(96%,500px);padding:12px;border:none;border-radius:18px;max-height:90dvh;margin:auto}.stopModal::backdrop{background:#11244188}.stopModal .driver-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}.stopModal .driver-actions button{font-size:14px;padding:10px 4px}.stopModal .driver-card{margin:8px 0;padding:12px}.stopModal a{display:inline-block;margin:8px 0}
+</style><style>
+#map{height:clamp(225px,36dvh,480px)}
+#mapStops{max-height:35dvh;overflow:auto;padding:0 8px}
+.mapStop{display:flex;align-items:center;border-bottom:1px solid #dde5ef}
+.mapStop:has([aria-pressed=true]){background:#eaf3ff}
+#mapStops button{box-shadow:none;padding:9px 5px;background:transparent;border:0;color:#13233c;text-align:left}
+#mapStops .targetStop{flex:1;display:grid;grid-template-columns:29px 1fr;align-items:center;gap:3px 8px;font-size:15px}
+.targetStop b{grid-row:span 3;background:var(--tone);color:white;border-radius:50%;text-align:center;line-height:29px}
+.targetStop small{font:12px Arial;color:#506179}
+#mapStops .detailsStop{color:var(--tone);font-size:12px;min-height:48px}
+</style><style>#views[hidden]{display:none}#mapStops button{overflow-wrap:anywhere;min-width:0}.targetStop span{overflow-wrap:anywhere}#atlas [hidden]{display:none}</style></head>
 <body>
 <div id="loginScreen" class="login-wrap">
   <div class="login-box">
@@ -631,7 +666,20 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
       </div>
     </div>
 
-    <div id="driverView" class="hidden">
+    <div id="driverView" class="hidden"> <nav hidden id="views"><button id="listView" aria-pressed="true">Маршрут</button><button id="mapView" aria-pressed="false">Карта</button></nav><div id="routeTools">
+ <div class="flex"><strong id="atlasTitle"></strong><span id="atlasCount"></span></div>
+ <progress id="atlasProgress"></progress>
+
+ <div class="flex"><button id="filter">Лише активні</button><div id="orderWrap"></div></div>
+</div>
+<aside id="atlas">
+ <div class="flex"><button id="overview">Весь маршрут</button><button id="locate">Моє місце</button></div>
+ <div id="map"></div>
+ <div id="mapStops" aria-label="Доставки"></div><div id="legend"></div>
+ <small id="guide" role="status"></small><button id="retry" hidden>Повторити</button>
+ <div id="locationHint" role="status"></div>
+
+</aside>
       <div class="layout">
         <div class="sidebar">
           <div class="panel">
@@ -1291,6 +1339,7 @@ function currentDriverCanAccess(){
 }
 
 function applyDriverAccessVisibility(){
+  syncAtlas?.();
   const canAccess = currentDriverCanAccess();
   document.getElementById("driverFoldersPanel").classList.toggle("hidden", !canAccess);
   document.getElementById("driverRoutesSidebarPanel").classList.toggle("hidden", !canAccess || driverFolder !== "routes");
@@ -1400,6 +1449,7 @@ function setMode(mode){
   }
   document.getElementById("dispatcherView").classList.toggle("hidden", mode !== "dispatcher");
   document.getElementById("driverView").classList.toggle("hidden", mode !== "driver");
+  syncAtlas?.();
   document.getElementById("deliveriesView").classList.toggle("hidden", mode !== "deliveries");
   document.getElementById("postponedView").classList.toggle("hidden", mode !== "postponed");
   document.getElementById("workHoursView").classList.toggle("hidden", mode !== "hours");
@@ -3916,6 +3966,7 @@ function renderDriverRouteList(){
 }
 
 function renderDriverCurrentRoute(){
+  syncAtlas?.();
   const route = routes[selectedDriverRouteId];
   document.getElementById("driverRouteName").textContent = route?.name || "—";
   document.getElementById("driverRouteDate").textContent = route?.date || "—";
@@ -4487,6 +4538,397 @@ async function saveDriverReport(){
 
 document.getElementById("saveDriverReportBtn").addEventListener("click", saveDriverReport);
 
+var syncAtlas=(()=>{
+const shopRegions = {
+  "Рівне":"Рівненська", "Луцьк":"Волинська", "Тернопіль":"Тернопільська",
+  "Хмельницький":"Хмельницька", "Львів 1":"Львівська", "Львів 2":"Львівська",
+  "Золочів":"Львівська", "Шептицький":"Львівська"
+};
+const rivneVillages = new Map([
+  ["зоря", {county:"рівненський",coords:[26.028698,50.726673]}],
+  ["жобрин", {county:"рівненський",coords:[26.0577296,50.8199365]}],
+  ["тинне", {county:"сарненський",coords:[26.771561,51.165131]}]
+]);
+
+function villageParts(value, region=""){
+  let text = String(value || "").toLowerCase().replace(/сарненьський/g,"сарненський")
+    .replace(/[,\s;]+/g," ").trim();
+  if(!text || /\d/.test(text) || /^(?:немає|без адреси|нема|відсутня|не вказано)$/u.test(text)) return null;
+  const statePattern = /(?:^| )([а-яіїєґ’ʼ'-]+(?:ська|цька|зька))\s+обл(?:асть)?\.?(?= |$)/u;
+  const countyPattern = /(?:^| )([а-яіїєґ’ʼ'-]+(?:ський|цький|зький))\s+(?:район|р[-–]?н|рай)\.?(?= |$)/u;
+  let state = text.match(statePattern)?.[1];
+  let county = text.match(countyPattern)?.[1];
+  text = text.replace(statePattern," ").replace(countyPattern," ").trim().replace(/\s+/g," ");
+  if(!state && !county){
+    const plain = text.match(/^(\S+(?:ська|цька|зька)) (\S+(?:ський|цький|зький)) (.+)$/u);
+    if(plain) [,state,county,text] = plain;
+  }
+  if(!county){
+    const short = text.match(/^(.+) ([а-яіїєґ’ʼ'-]+(?:ський|цький|зький))$/u);
+    if(short) [,text,county] = short;
+  }
+  if([state,county].some(part=>part && !/^[а-яіїєґ’ʼ'-]+$/iu.test(part))) return null;
+  const place = text.replace(/^(?:(?:село|селище|смт|с|м)\s+|(?:с|м|смт)\.\s*)/u,"");
+  const known = rivneVillages.get(place);
+  if(known && !county && (state || region).toLowerCase()==="рівненська") county=known.county;
+  if(!county && !state && !region && place===text) return null;
+  if(!/^[а-яіїєґ][а-яіїєґ’ʼ'-]+(?: [а-яіїєґ’ʼ'-]+){0,2}$/u.test(place)) return null;
+
+  return [state || (county ? "" : region),county || "",place];
+}
+
+async function locateVillage([state,county,place]){
+  const known = rivneVillages.get(place);
+  if(known && county===known.county && (!state || state==="рівненська")) return known.coords;
+  const query = [place,county && county+" район",state && state+" область"].filter(Boolean).join(" ");
+  const result = await mapJson("https://photon.komoot.io/api/?limit=15&q="+encodeURIComponent(query));
+  const norm = s=>String(s || "").toLowerCase().replace(/[’ʼ']/g,"'");
+  const hits = result.features.filter(({properties:p})=>p.countrycode==="UA" &&
+    ["city","village","town","hamlet","locality"].includes(p.type) &&
+    (p.osm_key==="place" || p.osm_key==="boundary") &&
+    (!state || norm(p.state)===norm(state+" область")) &&
+    (!county || norm(p.county)===norm(county+" район")) &&
+    norm(p.name)===norm(place));
+  if(hits.length!==1) throw Error("Уточніть район і область або введіть координати. Не вдалося однозначно визначити населений пункт.");
+  return hits[0].geometry.coordinates;
+}
+
+function suggestedAddress(text){
+  const lines = String(text || "").split(/\r?\n/);
+  const line = lines.find(l => /^\s*адреса\s*[:–-]/iu.test(l)) ||
+    lines.find(l => /(?:вул\.|вулиця|проспект|площа|провулок)/iu.test(l));
+  const clean = lines.map(l=>l.replace(/^\s*адреса\s*[:–-]\s*/iu,"").trim())
+    .map(l=>l.split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;|\+?380\d)/iu)[0].trim());
+  const tynne = clean.find(l=>/(?:^|[ ,])тинне(?:$|[ ,])/iu.test(l) && /сарнен[ь]?ський/iu.test(l) && !/вул\.|вулиця|обл/iu.test(l));
+  if(tynne) return "Тинне, Сарненський район";
+  const known = clean.map(l=>l.replace(/[.!]$/,"")).find(l=>rivneVillages.has(l.toLowerCase()));
+  const village = clean.find(l=>villageParts(l)?.[1]) ||
+    clean.flatMap((l,i)=>[clean.slice(i,i+2),clean.slice(i,i+3)])
+      .filter(group=>group.every(l=>l && /(?:обл|район|р-н|^село |^с\.)/iu.test(l)))
+      .map(group=>group.join(", ")).find(l=>villageParts(l)?.[1]) ||
+    clean.find(l=>villageParts(l)) || known;
+  return (village || line || "").replace(/^\s*адреса\s*[:–-]\s*/iu,"")
+    .split(/(?:телефон|тел\.|контакт|отримувач|коментар|під'їзд|кв\.|;)/iu)[0].trim();
+}
+
+const fixedLocations = {
+
+  [outlets["Львів 1"]]:[24.0197645,49.8041417],
+  [outlets["Львів 2"]]:[24.0516109,49.861805],
+  [outlets["Золочів"]]:[24.8980479,49.8089531],
+  [outlets["Хмельницький"]]:[26.9901356,49.4051561]
+};
+
+async function mapJson(url){
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(),15000);
+  let response;
+  try{
+    response = await fetch(url,{signal:controller.signal,referrerPolicy:"no-referrer"});
+  }catch{
+    throw Error("Сервіс карт не відповідає. Перевірте інтернет і повторіть розрахунок.");
+  }finally{ clearTimeout(timer); }
+  if(!response.ok) throw Error("Картографічний сервіс недоступний. Повторіть пізніше або введіть км вручну.");
+  return response.json();
+}
+
+const outletSearch = new Map([
+  [outlets["Луцьк"], ["Луцьк","Генерала Шухевича","1а"]],
+  [outlets["Тернопіль"], ["Шляхтинці","Львівська","1 буд 6"]],
+  [outlets["Рівне"], ["Бармаки","Бурштиновий масив","39"]],
+  [outlets["Шептицький"], ["Шептицький","Богдана Хмельницького","63 Г"]]
+]);
+
+async function locateStop(value,region=""){
+  const pair = value.match(/^(\d{2}\.\d+)\s*,\s*(\d{2}\.\d+)$/);
+  if(pair && +pair[1]>=44 && +pair[1]<53 && +pair[2]>=22 && +pair[2]<41)
+    return [+pair[2],+pair[1]];
+  const village = villageParts(value,region);
+  if(village) return locateVillage(village);
+  if(Object.hasOwn(fixedLocations,value)) return fixedLocations[value];
+  const parts = outletSearch.get(value) || value.split(",").map(s=>s.trim());
+  if(!outletSearch.has(value) && (parts.length !== 3 || !parts.every(Boolean) || /[^а-яіїєґ'’ .–\d/-]/iu.test(value) ||
+     !/^\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?$/iu.test(parts[2]) || /\d{5}/.test(value)))
+    throw Error("Вкажіть місто, вулицю, будинок або координати (широта, довгота).");
+  const norm = s => String(s||"").toLowerCase().replace(/вулиця|вул\.|[\s’'–-]/g,"");
+  const [town,street,house] = parts.map(norm);
+  const numbers = value === outlets["Тернопіль"] ? [house,"1буд.6"] : [house];
+  if(!town || !street || /\d/.test(town) || /\d{4}/.test(street))
+    throw Error("Перевірте місто та вулицю.");
+  const data = await mapJson("https://photon.komoot.io/api/?limit=8&q="+encodeURIComponent(parts.join(" ")));
+  const hit = data.features.find(({properties:p}) =>
+    p.countrycode === "UA" && norm(p.city)===town && norm(p.street)===street && numbers.includes(norm(p.housenumber)));
+  if(!hit) throw Error("Будинок не знайдено. Уточніть адресу або введіть координати.");
+  return hit.geometry.coordinates;
+}
+
+const fixes=new Map(),found=new Map(),failed=new Set();
+let busy=false,currentPoints=[],mapRoute;
+function addressOf(p,region){
+ const raw=String(p.rawText||'');
+ if(p.skipDistance)return '';
+ const pair=raw.match(/(?:^|\s)(4[4-9]\.\d{4,9}|5[0-2]\.\d{4,9})\s*,\s*([23]\d\.\d{4,9}|40\.\d{4,9})(?=\s|$)/);
+ if(pair)return pair[1]+','+pair[2];
+ if(p.tripAddress)return String(p.tripAddress).trim();
+ const lines=raw.split(/[\n\\]+/).map(l=>l.replace(/^.*\]\s*[^:]*:\s*|^\s*адреса\s*:\s*/iu,'').trim()).filter(Boolean);
+ const town=/^(?:місто\s+|м\.\s*|с\.\s*|село\s+)?([а-яіїєґ’'-]+(?: [а-яіїєґ’'-]+)?)[,.]?$/iu;
+ for(let i=0;i<lines.length;i++){
+ const m=lines[i].match(/^(?:([^,]+),\s*)?(?:вул\.?|вулиця|проспект|провулок)\s+([а-яіїєґ’'. -]{2,48}?)\s*,?\s+(\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?)$/iu);
+ const city=(m?.[1]||lines[i-1]||'').match(town)?.[1];
+ if(m&&city&&!/обл|район|магазин|доставка|фірма/iu.test(city))return [city,m[2],m[3]].join(', ');
+ }
+ const village=suggestedAddress(lines.join('\n')).replace(/^місто\s+/iu,'м. ');
+ if(villageParts(village,region)&&(/(?:^| )(?:село |с\.? |с\.|м\.|місто |смт |район|р-н|обл)/iu.test(village)||rivneVillages.has(village.toLowerCase())))return village;
+ return '';
+}
+function entries(points){
+ const region=shopRegions[detectShop(routes[selectedDriverRouteId]?.name||'')]||'';
+ return points.map(p=>{
+ const id=JSON.stringify([selectedDriverRouteId,p.id,p.rawText]);
+ const addr=fixes.get(id)??addressOf(p,region);
+ const key=region+'|'+addr;
+ const area=String(p.rawText||'').match(/[а-яіїєґ'-]+(?:ська|цька|зька)\s+обл(?:асть)?|[а-яіїєґ'-]+(?:ський|цький|зький)\s+(?:район|р-н)/giu)?.join(' · ');
+ return {id,key,region,addr,area,phone:extractRoutePhones([p])[0]?.number,name:addr||p.pointLabel||p.shop||'Доставка',pos:found.get(key),status:states.indexOf(p.status)};
+ });
+}
+async function resolvePoints(){
+ if(busy||!document.body.classList.contains('mapping'))return;
+ busy=true;
+ try{
+ while(document.body.classList.contains('mapping')){
+ const t=data.find(t=>t.addr&&!t.pos&&!failed.has(t.key));
+ if(!t)break;
+ try{
+ const [lng,lat]=await locateStop(t.addr,t.region);
+ if(!(lat>=44&&lat<=53&&lng>=22&&lng<=41))throw Error();
+ found.set(t.key,[lat,lng]);
+ }catch{failed.add(t.key)}
+ for(const item of data)if(item.key===t.key)item.pos=found.get(t.key);
+ showMapStops(currentPoints);
+ if(map&&document.body.classList.contains('mapping')){if(!selected)overview();drawPins()}
+ await new Promise(r=>setTimeout(r,1100));
+ }
+ }finally{busy=false;if(map&&document.body.classList.contains('mapping'))roads()}
+}
+const palette=['#7541cd','#155dce','#11814a','#bc6000'];
+const wide=matchMedia('not all');
+let map,layer,selected,needsFit=true;
+function visibleStops(){return data.filter(t=>t.pos&&(!active||t.status<2))}
+function overview(){
+ const points=visibleStops().map(t=>t.pos);
+ if(!points.length)return;
+ map.fitBounds(points,{padding:[52,54],maxZoom:13,animate:false});
+}
+function drawPins(){
+ if(!map)return;
+ layer.clearLayers();
+ const stops=visibleStops();
+ const used=[];
+ for(const t of stops){
+ const n=data.indexOf(t)+1, origin=map.latLngToLayerPoint(t.pos);
+ let xy=origin;
+ for(let k=0;k<180&&used.some(p=>p.distanceTo(xy)<37);k++){
+ const angle=k*2.39996,r=38+Math.floor(k/12)*16;
+ const point=origin.add([Math.cos(angle)*r,Math.sin(angle)*r]);
+ const pixel=map.layerPointToContainerPoint(point),size=map.getSize();
+ if(pixel.x>19&&pixel.x<size.x-19&&pixel.y>20&&pixel.y<size.y-35)xy=point;
+ }
+ used.push(xy);
+ const loc=map.layerPointToLatLng(xy);
+ if(xy!==origin)L.polyline([t.pos,loc],{color:'#334155',weight:1.5,interactive:false}).addTo(layer);
+ const icon=L.divIcon({className:'pin'+(selected===t?' chosen':''),iconSize:[33,33],html:String(n)});
+ const mark=L.marker(loc,{icon,title:n+' · '+t.name,autoPanOnFocus:false}).addTo(layer);
+ mark.getElement().style.backgroundColor=palette[t.status];
+ mark.getElement().setAttribute('aria-label',n+' · '+t.name+' · '+states[t.status]);
+ mark.on('click',()=>openPoint(n-1));
+ }
+}
+function updateAtlas(fit=false){
+ needsFit=needsFit||fit;
+ if(!wide.matches&&!document.body.classList.contains('mapping'))return;
+ if(!map){
+ map=L.map('map',{zoomControl:false,zoomSnap:.25,attributionControl:true}).setView([49.75,26],8);
+ map.attributionControl.setPrefix(false);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
+ L.control.zoom({position:'topright'}).addTo(map);
+ roadLayer=L.layerGroup().addTo(map);
+ layer=L.layerGroup().addTo(map);
+ map.on('moveend',drawPins);
+ new ResizeObserver(()=>{map.invalidateSize({animate:false});drawPins()}).observe($('map'));
+ }
+ map.invalidateSize({animate:false});
+ if(needsFit){needsFit=false;overview()}
+ drawPins();
+ resolvePoints();if(!busy)roads();else{roadLayer.clearLayers();routeKey=null;controller?.abort();clearTimeout(roadTimer);roadNote="Визначаємо точки…";guide()}
+}
+let routeScroll=0;
+function switchMap(on){
+ if(on){if(!window.L){alert('Карта не завантажилась. Оновіть сторінку.');return}
+ refreshAtlas(routes[selectedDriverRouteId].points);
+ }
+ if(on===document.body.classList.contains('mapping'))return;
+ if(on)routeScroll=window.scrollY;
+ document.body.classList.toggle('mapping',on);
+ $('listView').setAttribute('aria-pressed',String(!on));
+ $('mapView').setAttribute('aria-pressed',String(on));
+
+ window.scrollTo({top:on?$('views').getBoundingClientRect().top+window.scrollY:routeScroll,behavior:'instant'});
+ updateAtlas(on);
+}
+function focusStop(t){
+ selected=t;
+ if(map&&t.pos&&(wide.matches||document.body.classList.contains('mapping'))){
+ map.setView(t.pos,Math.max(12,map.getZoom()),{animate:false});drawPins()
+ }
+}
+function setupAtlas(){
+ $('retry').onclick=roads;
+ $('legend').innerHTML=states.map((s,i)=>'<span style="--tone:'+palette[i]+'">'+s+'</span>').join('');
+ $('listView').onclick=()=>switchMap(false);
+ $('mapView').onclick=()=>switchMap(true);
+ $('overview').onclick=()=>{selected=null;$('mapStops').querySelector('[aria-pressed=true]')?.removeAttribute('aria-pressed');updateAtlas(true)};
+ wide.addEventListener('change',()=>switchMap(false));
+}
+const roadKey=points=>points.map(([lat,lng])=>lng+','+lat).join(';');
+const roadCache=new Map();
+let roadLayer,routeKey=null,controller,roadTimer,lastFetch=0,roadNote='';
+function guide(){
+ $('guide').textContent=roadNote;
+}
+function roads(){
+ const points=visibleStops().map(t=>t.pos);
+ const key=roadKey(points);
+ if(key===routeKey){guide();return}
+ routeKey=key;
+ clearTimeout(roadTimer);
+ controller?.abort();
+ roadLayer.clearLayers();
+ $('retry').hidden=true;
+ if(points.length<2){
+   roadNote=points.length?'Для маршруту потрібні дві точки.':'Немає видимих точок.';
+   guide();return;
+ }
+ const draw=path=>{
+   if(key!==routeKey)return;
+   L.polyline(path,{color:'white',weight:9,opacity:.94,interactive:false}).addTo(roadLayer);
+   L.polyline(path,{color:'#185ce0',weight:5,opacity:.94,interactive:false,className:'road-trace'}).addTo(roadLayer);
+
+   roadNote='Автомобільний маршрут OSRM · лише знайдені точки';
+   guide();
+ };
+ if(roadCache.has(key))return draw(roadCache.get(key));
+ roadNote='Прокладаємо маршрут дорогами…';guide();
+ roadTimer=setTimeout(async()=>{
+   const req=new AbortController();
+   controller=req;
+   const timeout=setTimeout(()=>req.abort(),18000);
+   try{
+     let coords=null;
+     if(!coords){
+       lastFetch=Date.now();
+       const res=await fetch('https://router.project-osrm.org/route/v1/driving/'+key+'?overview=full&geometries=geojson&steps=false',{signal:req.signal,referrerPolicy:'no-referrer'});
+       if(!res.ok)throw Error();
+       const result=await res.json();
+       coords=result.routes?.[0]?.geometry?.coordinates;
+     }
+     if(!coords?.length)throw Error();
+     const path=coords.map(([lng,lat])=>[lat,lng]);
+     if(roadCache.size>=16)roadCache.delete(roadCache.keys().next().value);
+     roadCache.set(key,path);
+     draw(path);
+   }catch{
+     if(key!==routeKey)return;
+     routeKey=null;
+     roadNote='Не вдалося прокласти маршрут. Перевір підключення або положення міток.';
+     $('retry').hidden=false;guide();
+   }finally{clearTimeout(timeout)}
+ },Math.max(200,lastFetch+1100-Date.now()));
+}
+
+const $=id=>document.getElementById(id);
+const states=['Очікує','Загружено','Доставлено','Перенесено'];
+let active=false,data=[],locationDot;
+function showMapStops(points){
+ const list=$('mapStops'),offset=list.scrollTop;
+ list.replaceChildren();
+ points.forEach((p,i)=>{
+ const t=data[i];
+ if(active&&t.status>=2)return;
+ const row=document.createElement('div');
+ row.className='mapStop';row.style.setProperty('--tone',palette[t.status]||palette[0]);
+ const target=document.createElement('button'),details=document.createElement('button');
+ target.className='targetStop';details.className='detailsStop';
+ target.innerHTML='<b>'+(i+1)+'</b><span>'+escapeHtml(t.name)+'</span><small>'+escapeHtml([t.area,t.pos?(villageParts(t.addr,t.region)?'Орієнтовно':''):!t.addr?'Без адреси':failed.has(t.key)?'Уточніть адресу':'Пошук…'].filter(Boolean).join(' · '))+'</small><small>'+escapeHtml(t.phone||'')+'</small>';
+ details.textContent=p.status+' ›';
+ details.onclick=()=>openPoint(i);
+ target.onclick=()=>{
+ if(!t.pos)return openPoint(i);
+ list.querySelector('[aria-pressed=true]')?.removeAttribute('aria-pressed');
+ target.setAttribute('aria-pressed','true');
+ focusStop(t);
+ if($('map').getBoundingClientRect().top<50)window.scrollBy(0,$('map').getBoundingClientRect().top-60);
+ };
+ row.append(target,details);list.append(row);
+ });
+ if(!list.children.length)list.textContent='Активних доставок немає';
+ list.scrollTop=offset;
+}
+function refreshAtlas(points){
+ currentPoints=points; data=entries(points);
+ const done=points.filter(p=>p.status==='Доставлено').length;
+ showMapStops(points);
+ $('atlasTitle').textContent=routes[selectedDriverRouteId].name+' · '+String(routes[selectedDriverRouteId].date||'').slice(0,5);
+ $('atlasCount').textContent=done+' з '+points.length+' доставлено';
+ $('atlasProgress').max=points.length;$('atlasProgress').value=done;
+ $('filter').textContent=active?'Усі точки':'Лише активні';
+ $('orderWrap').replaceChildren();addOrderButton($('orderWrap'),selectedDriverRouteId);
+ updateAtlas(true);
+}
+function openPoint(i){
+ const original=$('driverRouteContent').querySelectorAll('.driver-card')[i];
+ if(!original)return;
+ const modal=document.createElement('dialog');modal.className='stopModal';
+ const close=document.createElement('button');close.textContent='Закрити ×';close.className='secondary';close.onclick=()=>modal.close();
+ const card=original.cloneNode(true);
+ card.querySelectorAll('[data-action]').forEach(btn=>btn.onclick=()=>{modal.close();original.querySelector('[data-action="'+btn.dataset.action+'"]').click()});
+ const t=data[i];
+ const edit=document.createElement('button');edit.textContent='Уточнити адресу на карті';edit.className='primary';
+ edit.onclick=()=>{
+ const addr=prompt('Для цієї сесії. Лише адреса для Photon (місто, вулиця, будинок), село з районом або координати (широта, довгота). Без імен та телефонів.',t.addr);
+ if(addr===null)return;
+ fixes.set(t.id,addr.trim());failed.delete(t.region+'|'+addr.trim());selected=null;modal.close();refreshAtlas(currentPoints);
+ };
+ card.querySelector('.driver-actions').before(edit);
+ if(t.pos){
+ const nav=document.createElement('a');nav.href='https://www.google.com/maps/dir/?api=1&destination='+data[i].pos.join(',')+'&travelmode=driving';nav.target='_blank';nav.rel='noopener noreferrer';nav.textContent='Навігація';
+ card.querySelector('.driver-actions').before(nav);}
+ modal.append(close,card);modal.onclose=()=>modal.remove();document.body.append(modal);modal.showModal();
+}
+$('filter').onclick=()=>{active=!active;renderDriverCurrentRoute()};
+$('locate').onclick=()=>{
+ const hint=$('locationHint');
+ if(!navigator.geolocation){hint.textContent='Геолокація недоступна.';return}
+ hint.textContent='Визначаємо місце…';
+ navigator.geolocation.getCurrentPosition(({coords})=>{
+ const pos=[coords.latitude,coords.longitude];
+ if(locationDot)locationDot.remove();
+ locationDot=L.circleMarker(pos,{radius:10,fillColor:'#1765ed',fillOpacity:1,color:'#fff',weight:4}).addTo(map).bindTooltip('Ви тут');
+ map.setView(pos,14);hint.textContent='Положення на момент натискання';
+ },()=>hint.textContent='Немає доступу до геолокації. Перевір дозволи браузера.',{timeout:10000});
+};
+setupAtlas();
+return function sync(){
+ const route=routes[selectedDriverRouteId];
+ const canShow=!!route?.points?.length&&currentDriverCanAccess()&&String(route.driverId)===String(currentDriverMode)&&driverFolder==='routes'&&!$('driverView').classList.contains('hidden');
+ $('views').hidden=!canShow;
+ if(!canShow||mapRoute!==selectedDriverRouteId||JSON.stringify(route.points)!==JSON.stringify(currentPoints))document.querySelectorAll('dialog.stopModal').forEach(el=>el.close());
+ if(!canShow||mapRoute!==selectedDriverRouteId){
+ locationDot?.remove();$('locationHint').textContent='';
+ switchMap(false);selected=null;active=false;data=[];currentPoints=[];mapRoute=selectedDriverRouteId;
+ }
+ if(document.body.classList.contains('mapping'))refreshAtlas(route.points);
+};
+})();
 listenDrivers();
 listenDriverPhones();
 listenVehicles();
