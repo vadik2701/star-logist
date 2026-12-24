@@ -1849,6 +1849,20 @@ function renderDriverHoursHistory(){
     if(multiple && !hasDailyRecord) deleteButton.style.display = "none";
     if(hasDailyRecord && record.tripId) deleteButton.textContent = "Видалити години";
     deleteButton.onclick = () => hasDailyRecord ? deleteDriverHours(dateKey) : deleteDriverTripById(record.tripId);
+    if(tripEntriesForRecord(record).some(t=>t.tripEndDate===dateKey)){
+      const add = document.createElement("button");
+      add.className = "green";
+      add.type = "button";
+      add.textContent = "+ Рейс";
+      add.onclick = () => {
+        document.getElementById("driverHoursDate").value = dateKey;
+        editingDriverTripId = "__new__";
+        renderDriverHours();
+        startNewDriverTrip();
+        document.getElementById("tripChoice").scrollIntoView({block:"center"});
+      };
+      actions.append(add);
+    }
     actions.append(editButton,deleteButton);
     row.append(button,actions);
     wrap.appendChild(row);
@@ -1938,21 +1952,18 @@ function tripFieldPayload(value){
   return payload;
 }
 
-function tripMapForRecord(record){
-  const map = {};
-  tripEntriesForRecord(record).forEach(entry => {
-    if(entry.tripId) map[entry.tripId] = {...entry};
-  });
-  return map;
-}
-
-function tripRecordPayload(tripMap){
-  const entries = Object.values(tripMap || {}).filter(Boolean).sort((a,b) => tripEntrySortValue(a).localeCompare(tripEntrySortValue(b)));
-  const primary = entries.at(-1) || null;
-  return {
-    trips:entries.length ? Object.fromEntries(entries.map(entry => [entry.tripId,entry])) : null,
-    ...tripFieldPayload(primary)
-  };
+// Only update this trip's child path. Another device may have added a sibling.
+function addTripChange(changes,dateKey,driverId,tripId,event){
+  const record = workHourRecord(dateKey,driverId);
+  const base = dateKey+"/"+driverId+"/";
+  const others = tripEntriesForRecord(record).filter(t => t.tripId !== tripId);
+  for(const entry of others){
+    if(!record.trips?.[entry.tripId]) changes[base+"trips/"+entry.tripId] = entry;
+  }
+  changes[base+"trips/"+tripId] = event || null;
+  const primary = [...others,event].filter(Boolean)
+    .sort((a,b)=>tripEntrySortValue(a).localeCompare(tripEntrySortValue(b))).at(-1);
+  for(const [key,value] of Object.entries(tripFieldPayload(primary))) changes[base+key] = value;
 }
 
 function startNewDriverTrip(){
@@ -1992,8 +2003,15 @@ async function saveDriverTrip(){
   if(dates.length > 60) return showDriverTripStatus("Один рейс не може бути довшим за 60 днів","warn");
   if(startDate === endDate && endTime < startTime) return showDriverTripStatus("Час повернення не може бути раніше часу виїзду","warn");
 
-  const tripId = editingDriverTripId && editingDriverTripId !== "__new__"
-    ? editingDriverTripId
+  const selectedDate = document.getElementById("driverHoursDate").value;
+  const original = tripEntriesForRecord(workHourRecord(selectedDate,currentDriverMode))
+    .find(t => t.tripId === editingDriverTripId);
+  // A departure after a return on the same day belongs to a separate trip, in either entry order.
+  const adjacent = original && (
+    (startDate === original.tripEndDate && startTime >= original.tripEndTime && endDate > original.tripStartDate) ||
+    (endDate === original.tripStartDate && endTime <= original.tripStartTime && startDate < original.tripEndDate)
+  );
+  const tripId = original && !adjacent ? original.tripId
     : `trip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
   const duplicate = tripEntriesForRecord(workHourRecord(startDate,currentDriverMode)).some(t =>
     t.tripId !== tripId && t.tripStartDate === startDate && t.tripStartTime === startTime &&
@@ -2029,12 +2047,7 @@ async function saveDriverTrip(){
     // Write the whole trip atomically, including removed dates after an edit.
     const changes = {};
     for(const dateKey of affectedDates){
-      const tripMap = tripMapForRecord(workHourRecord(dateKey,currentDriverMode));
-      delete tripMap[tripId];
-      if(eventByDate[dateKey]) tripMap[tripId] = eventByDate[dateKey];
-      for(const [field,value] of Object.entries(tripRecordPayload(tripMap))){
-        changes[dateKey+"/"+currentDriverMode+"/"+field] = value;
-      }
+      addTripChange(changes,dateKey,currentDriverMode,tripId,eventByDate[dateKey]);
     }
     await update(ref(db,"workHours"),changes);
     document.getElementById("driverHoursDate").value = endDate;
@@ -2067,11 +2080,9 @@ async function deleteDriverTripById(tripId){
     const record = workHourRecord(dateKey,currentDriverMode);
     if(tripEntriesForRecord(record).some(entry => entry.tripId === tripId)) dates.push(dateKey);
   });
-  await Promise.all(dates.map(dateKey => {
-    const tripMap = tripMapForRecord(workHourRecord(dateKey,currentDriverMode));
-    delete tripMap[tripId];
-    return update(ref(db,`workHours/${dateKey}/${currentDriverMode}`),tripRecordPayload(tripMap));
-  }));
+  const changes = {};
+  for(const dateKey of dates) addTripChange(changes,dateKey,currentDriverMode,tripId,null);
+  if(dates.length) await update(ref(db,"workHours"),changes);
   editingDriverTripId = "";
   renderDriverHours();
   showDriverTripStatus("Запис рейсу видалено","ok");
