@@ -4581,7 +4581,7 @@ async function locateVillage([state,county,place]){
   const known = rivneVillages.get(place);
   if(known && county===known.county && (!state || state==="рівненська")) return known.coords;
   const query = [place,county && county+" район",state && state+" область"].filter(Boolean).join(" ");
-  const result = await mapJson("https://photon.komoot.io/api/?limit=15&q="+encodeURIComponent(query));
+  const result = await mapJson("https://photon.komoot.io/api/?lang=default&limit=15&q="+encodeURIComponent(query));
   const norm = s=>String(s || "").toLowerCase().replace(/[’ʼ']/g,"'");
   const hits = result.features.filter(({properties:p})=>p.countrycode==="UA" &&
     ["city","village","town","hamlet","locality"].includes(p.type) &&
@@ -4658,7 +4658,7 @@ async function locateStop(value,region="",county="",mark=()=>{}){
   const numbers = value === outlets["Тернопіль"] ? [house,"1буд.6"] : [house];
   if(!town || !street || /\d/.test(town) || /\d{4}/.test(street))
     throw Error("Перевірте місто та вулицю.");
-  const data = await mapJson("https://photon.komoot.io/api/?limit=8&q="+encodeURIComponent(parts.join(" ")));
+  const data = await mapJson("https://photon.komoot.io/api/?lang=default&limit=8&q="+encodeURIComponent(parts.join(" ")));
   const streetName=s=>norm(s).replace(/^(проспект|провулок|площа)(.+)$/,'$2$1');
   const local = data.features.filter(({properties:p}) =>
     p.countrycode==='UA' && norm(p.city||p.locality)===town &&
