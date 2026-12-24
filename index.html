@@ -4656,10 +4656,11 @@ async function locateStop(value,region=""){
   if(!town || !street || /\d/.test(town) || /\d{4}/.test(street))
     throw Error("Перевірте місто та вулицю.");
   const data = await mapJson("https://photon.komoot.io/api/?limit=8&q="+encodeURIComponent(parts.join(" ")));
-  const hit = data.features.find(({properties:p}) =>
-    p.countrycode === "UA" && norm(p.city)===town && norm(p.street)===street && numbers.includes(norm(p.housenumber)));
-  if(!hit) throw Error("Будинок не знайдено. Уточніть адресу або введіть координати.");
-  return hit.geometry.coordinates;
+  const streetName=s=>norm(s).replace(/^(проспект|провулок|площа)(.+)$/,'$2$1');
+  const hits = data.features.filter(({properties:p}) =>
+    p.countrycode === "UA" && norm(p.city||p.locality)===town && streetName(p.street)===streetName(street) && numbers.includes(norm(p.housenumber)));
+  if(hits.length!==1) throw Error("Будинок не знайдено. Уточніть адресу або введіть координати.");
+  return hits[0].geometry.coordinates;
 }
 
 const fixes=new Map(),found=new Map(),failed=new Set();
@@ -4669,14 +4670,51 @@ function addressOf(p,region){
  if(p.skipDistance)return '';
  const pair=raw.match(/(?:^|\s)(4[4-9]\.\d{4,9}|5[0-2]\.\d{4,9})\s*,\s*([23]\d\.\d{4,9}|40\.\d{4,9})(?=\s|$)/);
  if(pair)return pair[1]+','+pair[2];
- if(p.tripAddress)return String(p.tripAddress).trim();
- const lines=raw.split(/[\n\\]+/).map(l=>l.replace(/^.*\]\s*[^:]*:\s*|^\s*адреса\s*:\s*/iu,'').trim()).filter(Boolean);
- const town=/^(?:місто\s+|м\.\s*|с\.\s*|село\s+)?([а-яіїєґ’'-]+(?: [а-яіїєґ’'-]+)?)[,.]?$/iu;
- for(let i=0;i<lines.length;i++){
- const m=lines[i].match(/^(?:([^,]+),\s*)?(?:вул\.?|вулиця|проспект|провулок)\s+([а-яіїєґ’'. -]{2,48}?)\s*,?\s+(\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?)$/iu);
- const city=(m?.[1]||lines[i-1]||'').match(town)?.[1];
- if(m&&city&&!/обл|район|магазин|доставка|фірма/iu.test(city))return [city,m[2],m[3]].join(', ');
+ if(p.tripAddress)return addressOf({rawText:String(p.tripAddress)},region)||String(p.tripAddress).trim();
+ // Normalize only a working copy. Never submit the message or contact fields.
+ const lines=raw.replace(/[\u200b-\u200f\u2066-\u2069]/g,'')
+ .replace(/&#x20;|&nbsp;/gi,' ').replace(/[–—]/g,'-')
+ .split(/[\r\n\\;]+/).map(l=>l.replace(/^.*\]\s*[^:]*:\s*/u,'')
+ .replace(/^\s*адр(?:еса)?\.?\s*[:\-]?\s*/iu,'')
+ .replace(/(?:^|[\s,])(?:тел(?:ефон)?[.: ]|контакт|отримувач|кв(?:артира)?[. ]|під['’]їзд|(?:\+?38)?\(?0(?:[\s()-]*\d){9}).*$/iu,'')
+ .replace(/Старокостянтинівське\s+(?:щось|ш\.?)(?=\s|,)/iu,'Старокостянтинівське шосе')
+ .replace(/р\s*[-/]\s*н\.?/giu,'район ')
+ .replace(/(обл\.|район|область)(?=[а-яіїєґ])/giu,'$1 ')
+ .replace(/\s+/g,' ').replace(/^[, ]+|[, ]+$/g,'')).filter(Boolean);
+ const text=lines.join(', ');
+ const state=text.match(/(?:^|[ ,])([а-яіїєґ'’-]+(?:ська|цька|зька))\s*обл(?:асть)?\.?/iu);
+ const county=text.match(/(?:^|[ ,])([а-яіїєґ'’-]+(?:ський|цький|зький))\s*(?:район|рн|рай\.)/iu);
+ const area=[state?.[1]&&state[1]+' обл.',county?.[1]&&county[1]+' район'].filter(Boolean);
+ const clean=lines.map(l=>l.replace(state?.[0]?.trim()||'','').replace(county?.[0]?.trim()||'','')
+ .replace(/(^|[ ,])(?:вул(?:иця)?\.?|в-ця|вул-ця)\s*(?=[а-яіїєґ])/giu,'$1вул. ')
+ .replace(/(^|[ ,])(?:пр-т\s*|просп\.\s*|просп\s+)/giu,'$1проспект ')
+ .replace(/(^|[ ,])пров\.\s*/giu,'$1провулок ')
+ .replace(/[, ]*(?:буд(?:инок)?\.?|б\.|№)\s*№?\s*(?=\d)/giu,' ')
+ .replace(/^[, ]+|[, ]+$/g,'').trim()).filter(Boolean);
+ const cityPattern=/^(?:(?:місто|село|селище|смт|м|с)(?:\.\s*|\s+))?([а-яіїєґ’'-]{2,}(?: [а-яіїєґ’'-]{2,}){0,2})$/iu;
+ const marked=/^(?:м\.|с\.|смт[. ]|село |селище |місто |м |с )/iu;
+ const knownTown=name=>Object.keys(outlets).some(k=>k.replace(/ \d$/,'').toLowerCase()===name.toLowerCase())||rivneVillages.has(name.toLowerCase())||/^(?:броди|волочиськ|шляхтинці|бармаки)$/iu.test(name);
+ let place='';
+ for(let i=0;i<clean.length;i++){
+ const line=clean[i];
+ const name=line.match(cityPattern)?.[1];
+ if(name&&(marked.test(line)||rivneVillages.has(name.toLowerCase())))place=name;
+ const parts=line.replace(/([а-яіїєґ])\s+(?=провулок |проспект |площа )/iu,'$1,').replace(/\s+(?=вул\. |проспект |провулок )/iu,',').split(/\s*,\s*/).filter(Boolean);
+ const house=/^(\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?)$/iu;
+ if(parts.length>1&&house.test(parts.at(-1))){
+ const n=parts.pop();parts[parts.length-1]+=' '+n;
  }
+ let streetLine=parts.pop()||'';
+ if(house.test(clean[i+1]||'')&&!/\d/.test(streetLine))streetLine+=' '+clean[i+1];
+ const street=streetLine.match(/^(вул\. |проспект |провулок |площа )?([а-яіїєґ’'. -]{2,48}?)\s*(\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?)$/iu);
+ if(!street||/грн|оплат|достав|магазин|товар|замовлен|холодильник|машина|телевізор/iu.test(street[2]))continue;
+ const source=parts.at(-1)||clean[i-1]||'';
+ const city=source.match(cityPattern)?.[1];
+ if(!city||(!marked.test(source)&&!knownTown(city)&&(!street[1]||city.includes(' ')||!parts.length)))continue;
+ const kind=street[1]&&street[1]!=='вул. '?street[1]:'';
+ return [city,kind+street[2].trim().replace(/^б\.\s*хмельницького$/iu,'Богдана Хмельницького').replace(/^т\.\s*шевченка$/iu,'Тараса Шевченка'),street[3]].join(', ');
+ }
+ if(place&&!clean.some(l=>/вул\. |провулок |проспект /iu.test(l)))return [...area,(rivneVillages.has(place.toLowerCase())||/(?:^|[ ,])(?:село |с[. ])/iu.test(text)?'с. ':'м. ')+place].join(', ');
  const village=suggestedAddress(lines.join('\n')).replace(/^місто\s+/iu,'м. ');
  if(villageParts(village,region)&&(/(?:^| )(?:село |с\.? |с\.|м\.|місто |смт |район|р-н|обл)/iu.test(village)||rivneVillages.has(village.toLowerCase())))return village;
  return '';
@@ -4896,7 +4934,8 @@ function openPoint(i){
  edit.onclick=()=>{
  const addr=prompt('Для цієї сесії. Лише адреса для Photon (місто, вулиця, будинок), село з районом або координати (широта, довгота). Без імен та телефонів.',t.addr);
  if(addr===null)return;
- fixes.set(t.id,addr.trim());failed.delete(t.region+'|'+addr.trim());selected=null;modal.close();refreshAtlas(currentPoints);
+ const normalized=addressOf({rawText:addr},t.region)||addr.trim();
+ fixes.set(t.id,normalized);failed.delete(t.region+'|'+normalized);selected=null;modal.close();refreshAtlas(currentPoints);
  };
  card.querySelector('.driver-actions').before(edit);
  if(t.pos){
