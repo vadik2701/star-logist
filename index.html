@@ -1730,8 +1730,15 @@ function workHourAutoText(record){
 }
 
 function workHourDisplayText(record){
-  if(record && Object.prototype.hasOwnProperty.call(record,"manualText")) return String(record.manualText ?? "");
-  return workHourAutoText(record);
+  if(!record || !Object.prototype.hasOwnProperty.call(record,"manualText")) return workHourAutoText(record);
+  // A dispatcher edit covers only events already saved at the time of that edit.
+  const manual = String(record.manualText ?? "");
+  const lines = new Set(manual.split(/\r?\n/).map(line => line.trim()));
+  const laterTrips = sortedTripEntries(record)
+    .filter(entry => Number(entry.tripUpdatedAt || 0) > Number(record.updatedAt || 0))
+    .map(entry => String(entry.tripText || "").trim())
+    .filter(text => text && !lines.has(text));
+  return [manual,...laterTrips].filter(Boolean).join("\n");
 }
 
 function workDurationText(start, end){
@@ -2000,12 +2007,17 @@ async function saveDriverTrip(){
   saveButton.textContent = "Зберігаю...";
   try{
     const affectedDates = [...new Set([...oldDates,...dates])];
-    await Promise.all(affectedDates.map(dateKey => {
+    // Write the whole trip atomically, including removed dates after an edit.
+    const changes = {};
+    for(const dateKey of affectedDates){
       const tripMap = tripMapForRecord(workHourRecord(dateKey,currentDriverMode));
       delete tripMap[tripId];
       if(eventByDate[dateKey]) tripMap[tripId] = eventByDate[dateKey];
-      return update(ref(db,`workHours/${dateKey}/${currentDriverMode}`),tripRecordPayload(tripMap));
-    }));
+      for(const [field,value] of Object.entries(tripRecordPayload(tripMap))){
+        changes[dateKey+"/"+currentDriverMode+"/"+field] = value;
+      }
+    }
+    await update(ref(db,"workHours"),changes);
     editingDriverTripId = tripId;
     renderDriverHours();
     showDriverTripStatus(`Рейс з ${shortWorkDate(startDate)} ${startTime} по ${shortWorkDate(endDate)} ${endTime} збережено`,"ok");
