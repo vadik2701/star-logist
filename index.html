@@ -739,7 +739,10 @@ td{border:1px solid #bfbfbf;vertical-align:top;padding:10px 14px;font-size:16px;
             </div>
             <div class="panel">
               <h3 style="margin-top:0">Рейси</h3>
-              <div class="small">Вкажи, коли водій виїхав і коли повернувся. Якщо в день повернення він одразу їде знову — натисни “Новий рейс”: попереднє повернення не зітреться.</div>
+              <label class="trip-field">Новий рейс або редагування
+                <select id="tripChoice"></select>
+              </label>
+              <div class="small">Щоб виправити попередній рейс, вибери його за датою і часом. Після збереження можна одразу додати наступний рейс.</div>
               <div class="trip-grid">
                 <label class="trip-field">
                   Дата виїзду
@@ -1784,11 +1787,16 @@ function renderDriverHours(){
   document.getElementById("driverHoursNote").value = String(record.note || "");
   document.getElementById("driverHoursDuration").textContent = `Тривалість: ${workDurationText(record.startTime, record.endTime)}`;
   const trips = sortedTripEntries(record);
-  let selectedTrip = editingDriverTripId === "__new__" ? null : trips.find(item => item.tripId === editingDriverTripId);
-  if(!selectedTrip && editingDriverTripId !== "__new__" && trips.length){
-    selectedTrip = trips.at(-1);
-    editingDriverTripId = selectedTrip.tripId;
+  const selectedTrip = trips.find(item => item.tripId === editingDriverTripId);
+  editingDriverTripId = selectedTrip?.tripId || "__new__";
+  const choice = document.getElementById("tripChoice");
+  choice.replaceChildren(new Option("Новий рейс","__new__"));
+  for(const trip of trips){
+    choice.add(new Option("Редагувати · "+shortWorkDate(trip.tripStartDate)+" "+trip.tripStartTime+" → "+shortWorkDate(trip.tripEndDate)+" "+trip.tripEndTime,trip.tripId));
   }
+  choice.value = editingDriverTripId;
+  choice.disabled = !hasDriver;
+  document.getElementById("saveDriverTripBtn").textContent = selectedTrip ? "Зберегти зміни рейсу" : "Зберегти рейс";
   document.getElementById("driverTripStartDate").value = String(selectedTrip?.tripStartDate || dateKey);
   document.getElementById("driverTripStartTime").value = String(selectedTrip?.tripStartTime || "");
   document.getElementById("driverTripEndDate").value = String(selectedTrip?.tripEndDate || dateKey);
@@ -1830,13 +1838,16 @@ function renderDriverHoursHistory(){
     editButton.type = "button";
     editButton.className = "blue";
     editButton.textContent = "Редагувати";
-    editButton.onclick = () => editDriverHours(dateKey);
+    editButton.onclick = () => editDriverHours(dateKey,true);
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
     deleteButton.className = "danger";
     deleteButton.textContent = "Видалити";
     const hasDailyRecord = record.startTime || record.endTime || record.note || Object.prototype.hasOwnProperty.call(record,"manualText");
+    const multiple = tripEntriesForRecord(record).length > 1;
     deleteButton.disabled = !hasDailyRecord && !record.tripId;
+    if(multiple && !hasDailyRecord) deleteButton.style.display = "none";
+    if(hasDailyRecord && record.tripId) deleteButton.textContent = "Видалити години";
     deleteButton.onclick = () => hasDailyRecord ? deleteDriverHours(dateKey) : deleteDriverTripById(record.tripId);
     actions.append(editButton,deleteButton);
     row.append(button,actions);
@@ -1844,11 +1855,14 @@ function renderDriverHoursHistory(){
   });
 }
 
-function editDriverHours(dateKey){
-  editingDriverTripId = "";
+function editDriverHours(dateKey,edit=false){
+  const trips = sortedTripEntries(workHourRecord(dateKey,currentDriverMode));
+  editingDriverTripId = edit && trips.length===1 ? trips[0].tripId : "__new__";
   document.getElementById("driverHoursDate").value = dateKey;
   renderDriverHours();
-  document.getElementById("driverHoursCard").scrollIntoView({behavior:"smooth",block:"start"});
+  const choose = edit && trips.length > 1;
+  if(choose) document.getElementById("driverTripStatus").textContent = "Вибери рейс для редагування за датою і часом.";
+  document.getElementById(choose ? "tripChoice" : "driverHoursCard").scrollIntoView({behavior:"smooth",block:"start"});
 }
 
 async function deleteDriverHours(dateKey){
@@ -1944,6 +1958,8 @@ function tripRecordPayload(tripMap){
 function startNewDriverTrip(){
   if(currentDriverMode === "") return showDriverTripStatus("Спочатку вибери водія","warn");
   editingDriverTripId = "__new__";
+  document.getElementById("tripChoice").value = "__new__";
+  document.getElementById("saveDriverTripBtn").textContent = "Зберегти рейс";
   const dateKey = document.getElementById("driverHoursDate").value || localDateKey();
   document.getElementById("driverTripStartDate").value = dateKey;
   document.getElementById("driverTripStartTime").value = "";
@@ -1979,6 +1995,10 @@ async function saveDriverTrip(){
   const tripId = editingDriverTripId && editingDriverTripId !== "__new__"
     ? editingDriverTripId
     : `trip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
+  const duplicate = tripEntriesForRecord(workHourRecord(startDate,currentDriverMode)).some(t =>
+    t.tripId !== tripId && t.tripStartDate === startDate && t.tripStartTime === startTime &&
+    t.tripEndDate === endDate && t.tripEndTime === endTime);
+  if(duplicate) return showDriverTripStatus("Такий рейс уже збережено.","warn");
   const oldDates = [];
   Object.keys(workHours || {}).forEach(dateKey => {
     const record = workHourRecord(dateKey,currentDriverMode);
@@ -2001,7 +2021,6 @@ async function saveDriverTrip(){
       tripUpdatedAt:updatedAt
     };
   });
-  document.getElementById("driverHoursDate").value = endDate;
   const saveButton = document.getElementById("saveDriverTripBtn");
   saveButton.disabled = true;
   saveButton.textContent = "Зберігаю...";
@@ -2018,7 +2037,8 @@ async function saveDriverTrip(){
       }
     }
     await update(ref(db,"workHours"),changes);
-    editingDriverTripId = tripId;
+    document.getElementById("driverHoursDate").value = endDate;
+    editingDriverTripId = "__new__";
     renderDriverHours();
     showDriverTripStatus(`Рейс з ${shortWorkDate(startDate)} ${startTime} по ${shortWorkDate(endDate)} ${endTime} збережено`,"ok");
   }catch(error){
@@ -2034,9 +2054,7 @@ async function deleteDriverTrip(){
   if(currentDriverMode === "") return showNotice("Спочатку вибери водія","warn");
   const selectedDate = document.getElementById("driverHoursDate").value || localDateKey();
   const record = workHourRecord(selectedDate,currentDriverMode);
-  const tripId = editingDriverTripId && editingDriverTripId !== "__new__"
-    ? editingDriverTripId
-    : sortedTripEntries(record).at(-1)?.tripId;
+  const tripId = tripEntriesForRecord(record).find(t => t.tripId === editingDriverTripId)?.tripId;
   if(!tripId) return showNotice("На вибрану дату немає багатоденного рейсу","warn");
   await deleteDriverTripById(tripId);
 }
@@ -2126,6 +2144,7 @@ function renderHoursReport(){
       const textarea = document.createElement("textarea");
       textarea.className = "hours-report-cell";
       textarea.value = displayText;
+      if(displayText.includes("\n")) textarea.style.minHeight = (20 + 40 * displayText.split("\n").length) + "px";
       textarea.placeholder = "Години або запис";
       textarea.dataset.date = dateKey;
       textarea.dataset.driver = String(driverId);
@@ -2217,6 +2236,11 @@ document.getElementById("saveDriverHoursBtn").addEventListener("click", async ()
   if(document.activeElement instanceof HTMLElement) document.activeElement.blur();
   await new Promise(resolve => setTimeout(resolve,0));
   await saveDriverHours();
+});
+document.getElementById("tripChoice").addEventListener("change", event => {
+  editingDriverTripId = event.target.value;
+  renderDriverHours();
+  document.getElementById("driverTripStatus").textContent = event.target.selectedOptions[0].textContent;
 });
 document.getElementById("newDriverTripBtn").addEventListener("click", startNewDriverTrip);
 document.getElementById("saveDriverTripBtn").addEventListener("click", async () => {
