@@ -485,7 +485,7 @@ body.mapping #atlas{display:block}
 .targetStop b{grid-row:span 3;background:var(--tone);color:white;border-radius:50%;text-align:center;line-height:29px}
 .targetStop small{font:12px Arial;color:#506179}
 #mapStops .detailsStop{color:var(--tone);font-size:12px;min-height:48px}
-</style><style>#views[hidden]{display:none}#mapStops button{overflow-wrap:anywhere;min-width:0}.targetStop span{overflow-wrap:anywhere}#atlas [hidden]{display:none}</style></head>
+</style><style>#views[hidden]{display:none}#mapStops button{overflow-wrap:anywhere;min-width:0}.targetStop span{overflow-wrap:anywhere}#atlas [hidden]{display:none}</style><style>.ai-address{margin:12px 0;padding:12px;background:white;border-radius:12px;font-size:14px}.ai-address summary{cursor:pointer;font-weight:bold;color:#154faa}.ai-address input,.ai-address button{margin:6px 0;width:100%}.ai-address input[hidden]{display:none}</style></head>
 <body>
 <div id="loginScreen" class="login-wrap">
   <div class="login-box">
@@ -4952,6 +4952,61 @@ function refreshAtlas(points){
  $('orderWrap').replaceChildren();addOrderButton($('orderWrap'),selectedDriverRouteId);
  updateAtlas(true);
 }
+let addressCode='';
+function offerAI(t,card,modal){
+ if(t.pos&&!accuracy.get(t.key))return;
+ const panel=document.createElement('details');
+ panel.className='ai-address';
+ panel.innerHTML='<summary>Уточнити через ШІ</summary><p>Перевірте назви перед надсиланням в OpenAI. Не вводьте імена, телефони чи суми. Номер будинку залишається на пристрої під час перевірки ШІ.</p>';
+ const bits=t.addr.split(',').map(x=>x.trim());
+ const house=bits.length===3&&/^\d{1,4}(?:\/\d{1,4})?\s*[а-яіїєґ]?$/iu.test(bits[2])?bits[2]:'';
+ const village=villageParts(t.addr,t.region);
+ const fields={};
+ for(const [k,label,value] of [['region','Область',t.region],['county','Район',t.county],['town','Населений пункт',house?bits[0]:village?.[2]],['street','Вулиця',house?bits[1]:'']]){
+ const el=document.createElement('label');el.textContent=label;
+ const input=document.createElement('input');input.maxLength=55;input.value=value||'';
+ fields[k]=input;el.append(input);panel.append(el);
+ }
+ const code=document.createElement('input');code.type='password';code.autocomplete='off';code.placeholder='Код ШІ від диспетчера';code.hidden=!!addressCode;
+ const run=document.createElement('button');run.textContent='Перевірити назви';run.className='primary';
+ const msg=document.createElement('p');msg.setAttribute('role','status');
+ panel.append(code,run,msg);
+ panel.ontoggle=async()=>{
+ if(!panel.open)return;
+ try{
+ const config=await fetch('/api/address',{cache:'no-store'}).then(r=>r.json());
+ if(!config.ready){code.hidden=true;run.disabled=true;msg.textContent='ШІ ще не налаштовано на сервері. Скористайтеся ручним уточненням.'}
+ }catch{msg.textContent='Сервіс тимчасово недоступний.'}
+ };
+ run.onclick=async()=>{
+ const token=addressCode||code.value.trim();
+ const body=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
+ if(!body.town||Object.values(body).some(x=>!/^[а-яіїєґ’ʼ'. -]*$/iu.test(x))){msg.textContent='Введіть населений пункт і лише назви, без цифр.';return}
+ if(!token){msg.textContent='Потрібен код ШІ.';return}
+ run.disabled=true;msg.textContent='Перевіряємо…';
+ try{
+ const result=await fetch('/api/address',{method:'POST',headers:{'Content-Type':'application/json','X-Address-Code':token},body:JSON.stringify(body)});
+ if(!modal.open)return;
+ if(!result.ok){
+ if(result.status===403){addressCode='';code.hidden=false}
+ msg.textContent=({403:'Перевірте код ШІ.',400:'Перевірте назви.',422:'Неоднозначна назва. Уточніть вручну.',429:'Ліміт запитів. Спробуйте пізніше.'})[result.status]||'ШІ недоступний. Уточніть вручну.';return
+ }
+ addressCode=token;code.value='';code.hidden=true;
+ const {town,street}=await result.json();
+ const suggestion=street&&house?[town,street,house].join(', '):[body.region&&body.region+' обл.',body.county&&body.county+' район','м. '+town].filter(Boolean).join(', ');
+ msg.textContent='Пропозиція ШІ — '+suggestion;
+ if(!house&&street)msg.textContent+=' · '+street+' (без номера шукаємо населений пункт)';
+ const apply=document.createElement('button');apply.className='primary';apply.textContent='Перевірити на карті';
+ apply.onclick=()=>{
+ fixes.set(t.id,suggestion);failed.delete(t.region+'|'+t.county+'|'+suggestion);selected=null;modal.close();refreshAtlas(currentPoints);
+ };
+ msg.append(apply);
+ }catch{msg.textContent='Помилка зв’язку. Уточніть вручну.'}
+ finally{run.disabled=false}
+ };
+ card.querySelector('.driver-actions').before(panel);
+}
+
 function openPoint(i){
  const original=$('driverRouteContent').querySelectorAll('.driver-card')[i];
  if(!original)return;
@@ -4971,6 +5026,7 @@ function openPoint(i){
  if(t.pos){
  const nav=document.createElement('a');nav.href='https://www.google.com/maps/dir/?api=1&destination='+data[i].pos.join(',')+'&travelmode=driving';nav.target='_blank';nav.rel='noopener noreferrer';nav.textContent=accuracy.get(t.key)?'Навігація · орієнтовно · '+accuracy.get(t.key):'Навігація';
  card.querySelector('.driver-actions').before(nav);}
+ offerAI(t,card,modal);
  modal.append(close,card);modal.onclose=()=>modal.remove();document.body.append(modal);modal.showModal();
 }
 $('filter').onclick=()=>{active=!active;renderDriverCurrentRoute()};
@@ -4993,7 +5049,7 @@ return function sync(){
  if(!canShow||mapRoute!==selectedDriverRouteId||JSON.stringify(route.points)!==JSON.stringify(currentPoints))document.querySelectorAll('dialog.stopModal').forEach(el=>el.close());
  if(!canShow||mapRoute!==selectedDriverRouteId){
  locationDot?.remove();$('locationHint').textContent='';
- switchMap(false);selected=null;active=false;data=[];currentPoints=[];mapRoute=selectedDriverRouteId;
+ addressCode='';switchMap(false);selected=null;active=false;data=[];currentPoints=[];mapRoute=selectedDriverRouteId;
  }
  if(document.body.classList.contains('mapping'))refreshAtlas(route.points);
 };
